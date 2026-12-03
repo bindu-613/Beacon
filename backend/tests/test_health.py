@@ -13,6 +13,13 @@ def test_health_reports_database_ok(client: TestClient) -> None:
     assert body["version"]
 
 
+def test_health_reports_demo_mode_for_the_offline_provider(client: TestClient) -> None:
+    body = client.get("/health").json()
+
+    assert body["ai_mode"] == "demo"
+    assert body["llm_provider"] == "mock"
+
+
 def test_request_id_header_is_echoed(client: TestClient) -> None:
     response = client.get("/health", headers={"X-Request-ID": "req-abc-123"})
 
