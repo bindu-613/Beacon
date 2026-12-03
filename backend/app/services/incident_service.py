@@ -1,0 +1,177 @@
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Literal
+from uuid import UUID
+
+from sqlalchemy import func, or_, select
+from sqlalchemy.orm import Session
+
+from app.core.errors import AppError
+from app.core.timeutils import to_utc, utcnow
+from app.models.enums import IncidentStatus, Severity
+from app.models.incident import Incident
+from app.schemas.incident import IncidentCreate, IncidentUpdate
+
+SortField = Literal["created_at", "updated_at", "severity", "started_at"]
+SortOrder = Literal["asc", "desc"]
+
+RESOLVED_STATUSES = {IncidentStatus.resolved.value, IncidentStatus.closed.value}
+
+#: Fields that must never be set to null by a PATCH.
+_NON_NULLABLE_FIELDS = {"title", "reporter", "severity", "status", "started_at"}
+
+_SORT_COLUMNS = {
+    "created_at": Incident.created_at,
+    "updated_at": Incident.updated_at,
+    "severity": Incident.severity,
+    "started_at": Incident.started_at,
+}
+
+
+def get_incident(db: Session, incident_id: UUID) -> Incident:
+    incident = db.get(Incident, incident_id)
+    if incident is None:
+        raise AppError(404, f"Incident {incident_id} not found", code="incident_not_found")
+    return incident
+
+
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _apply_filters(
+    stmt,
+    *,
+    status: IncidentStatus | None,
+    severity: Severity | None,
+    service: str | None,
+    assignee: str | None,
+    q: str | None,
+    created_from: datetime | None,
+    created_to: datetime | None,
+):
+    if status is not None:
+        stmt = stmt.where(Incident.status == status.value)
+    if severity is not None:
+        stmt = stmt.where(Incident.severity == severity.value)
+    if service is not None:
+        stmt = stmt.where(Incident.service == service)
+    if assignee is not None:
+        stmt = stmt.where(Incident.assignee == assignee)
+    if q:
+        pattern = f"%{_escape_like(q)}%"
+        stmt = stmt.where(
+            or_(
+                Incident.title.ilike(pattern, escape="\\"),
+                Incident.description.ilike(pattern, escape="\\"),
+            )
+        )
+    if created_from is not None:
+        stmt = stmt.where(Incident.created_at >= to_utc(created_from))
+    if created_to is not None:
+        stmt = stmt.where(Incident.created_at <= to_utc(created_to))
+    return stmt
+
+
+def list_incidents(
+    db: Session,
+    *,
+    status: IncidentStatus | None = None,
+    severity: Severity | None = None,
+    service: str | None = None,
+    assignee: str | None = None,
+    q: str | None = None,
+    created_from: datetime | None = None,
+    created_to: datetime | None = None,
+    sort: SortField = "created_at",
+    order: SortOrder = "desc",
+    limit: int = 25,
+    offset: int = 0,
+) -> tuple[list[Incident], int]:
+    stmt = _apply_filters(
+        select(Incident),
+        status=status,
+        severity=severity,
+        service=service,
+        assignee=assignee,
+        q=q,
+        created_from=created_from,
+        created_to=created_to,
+    )
+
+    total = db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0
+
+    column = _SORT_COLUMNS[sort]
+    stmt = stmt.order_by(
+        column.asc() if order == "asc" else column.desc(),
+        Incident.id.asc(),
+    )
+    items = list(db.scalars(stmt.limit(limit).offset(offset)).all())
+    return items, int(total)
+
+
+def create_incident(db: Session, payload: IncidentCreate) -> Incident:
+    data = payload.model_dump()
+    started_at = data.get("started_at")
+    data["started_at"] = to_utc(started_at) if started_at else utcnow()
+
+    incident = Incident(**data)
+    _sync_resolved_at(incident)
+    db.add(incident)
+    db.commit()
+    db.refresh(incident)
+    return incident
+
+
+def update_incident(db: Session, incident: Incident, payload: IncidentUpdate) -> Incident:
+    data = payload.model_dump(exclude_unset=True)
+
+    for field, value in data.items():
+        if value is None and field in _NON_NULLABLE_FIELDS:
+            raise AppError(422, f"Field '{field}' cannot be null", code="invalid_field")
+    if data.get("started_at") is not None:
+        data["started_at"] = to_utc(data["started_at"])
+
+    for field, value in data.items():
+        setattr(incident, field, value)
+    if "status" in data:
+        _sync_resolved_at(incident)
+
+    db.commit()
+    db.refresh(incident)
+    return incident
+
+
+def delete_incident(db: Session, incident: Incident) -> None:
+    db.delete(incident)
+    db.commit()
+
+
+def get_stats(db: Session) -> dict[str, object]:
+    by_status = {member.value: 0 for member in IncidentStatus}
+    for value, count in db.execute(
+        select(Incident.status, func.count()).group_by(Incident.status)
+    ):
+        by_status[value] = int(count)
+
+    by_severity = {member.value: 0 for member in Severity}
+    for value, count in db.execute(
+        select(Incident.severity, func.count()).group_by(Incident.severity)
+    ):
+        by_severity[value] = int(count)
+
+    return {
+        "total": sum(by_status.values()),
+        "by_status": by_status,
+        "by_severity": by_severity,
+    }
+
+
+def _sync_resolved_at(incident: Incident) -> None:
+    """Keep ``resolved_at`` consistent with the status."""
+    if incident.status in RESOLVED_STATUSES:
+        if incident.resolved_at is None:
+            incident.resolved_at = max(utcnow(), to_utc(incident.started_at))
+    else:
+        incident.resolved_at = None

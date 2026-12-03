@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.db
+.env
+*.egg-info/
+build/
+
+# Frontend (phase 2)
+node_modules/
+dist/
