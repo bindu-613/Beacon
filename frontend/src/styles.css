@@ -496,9 +496,10 @@ textarea:focus {
   color: var(--sev3);
   background: rgba(255, 209, 102, 0.12);
   border-color: rgba(255, 209, 102, 0.35);
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  font-size: 0.66rem;
+  letter-spacing: 0.01em;
+  font-size: 0.7rem;
+  white-space: normal;
+  text-align: left;
 }
 
 .pill.subtle {
