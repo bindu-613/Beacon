@@ -1,0 +1,143 @@
+import type {
+  Incident,
+  IncidentDetail,
+  IncidentFilters,
+  IncidentInput,
+  IncidentStats,
+  Insight,
+  InsightKind,
+  Note,
+  NoteInput,
+  Page,
+  Severity,
+  IncidentStatus,
+} from './types';
+
+const API_PREFIX = '/api/v1';
+
+export class ApiError extends Error {
+  readonly status: number;
+  readonly code: string;
+  readonly requestId: string | null;
+
+  constructor(status: number, message: string, code: string, requestId: string | null) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+    this.requestId = requestId;
+  }
+}
+
+interface ErrorBody {
+  detail?: unknown;
+  code?: unknown;
+  request_id?: unknown;
+}
+
+function detailMessage(detail: unknown, fallback: string): string {
+  if (typeof detail === 'string' && detail.trim()) return detail;
+  if (Array.isArray(detail)) {
+    const parts = detail.map((entry) => {
+      if (entry && typeof entry === 'object' && 'msg' in entry) {
+        const record = entry as { msg?: unknown; loc?: unknown };
+        const loc = Array.isArray(record.loc) ? record.loc.filter((p) => p !== 'body').join('.') : '';
+        return loc ? `${loc}: ${String(record.msg)}` : String(record.msg);
+      }
+      return String(entry);
+    });
+    if (parts.length > 0) return parts.join('; ');
+  }
+  return fallback;
+}
+
+async function request<T>(path: string, init?: RequestInit): Promise<T> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_PREFIX}${path}`, {
+      ...init,
+      headers: {
+        'content-type': 'application/json',
+        ...(init?.headers ?? {}),
+      },
+    });
+  } catch {
+    throw new ApiError(0, 'Cannot reach the API. Is the backend running on port 8000?', 'network_error', null);
+  }
+
+  if (response.status === 204) return undefined as T;
+
+  const text = await response.text();
+  let body: unknown = null;
+  if (text) {
+    try {
+      body = JSON.parse(text);
+    } catch {
+      body = null;
+    }
+  }
+
+  if (!response.ok) {
+    const errorBody = (body ?? {}) as ErrorBody;
+    throw new ApiError(
+      response.status,
+      detailMessage(errorBody.detail, `Request failed with status ${response.status}`),
+      typeof errorBody.code === 'string' ? errorBody.code : 'request_failed',
+      typeof errorBody.request_id === 'string' ? errorBody.request_id : null,
+    );
+  }
+
+  return body as T;
+}
+
+function toQuery(params: Record<string, string | number | undefined>): string {
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(params)) {
+    if (value === undefined || value === '') continue;
+    search.set(key, String(value));
+  }
+  const query = search.toString();
+  return query ? `?${query}` : '';
+}
+
+export const api = {
+  stats: (): Promise<IncidentStats> => request<IncidentStats>('/incidents/stats'),
+
+  listIncidents: (filters: IncidentFilters = {}): Promise<Page<Incident>> =>
+    request<Page<Incident>>(`/incidents${toQuery({ ...filters })}`),
+
+  getIncident: (id: string): Promise<IncidentDetail> =>
+    request<IncidentDetail>(`/incidents/${id}?include=notes`),
+
+  createIncident: (input: IncidentInput): Promise<Incident> =>
+    request<Incident>('/incidents', { method: 'POST', body: JSON.stringify(input) }),
+
+  updateIncident: (
+    id: string,
+    patch: Partial<Pick<Incident, 'title' | 'description' | 'severity' | 'status' | 'service' | 'assignee'>>,
+  ): Promise<Incident> =>
+    request<Incident>(`/incidents/${id}`, { method: 'PATCH', body: JSON.stringify(patch) }),
+
+  listNotes: (incidentId: string): Promise<Page<Note>> =>
+    request<Page<Note>>(`/incidents/${incidentId}/notes?limit=100`),
+
+  createNote: (incidentId: string, input: NoteInput): Promise<Note> =>
+    request<Note>(`/incidents/${incidentId}/notes`, {
+      method: 'POST',
+      body: JSON.stringify(input),
+    }),
+
+  listInsights: (incidentId: string): Promise<Insight[]> =>
+    request<Insight[]>(`/incidents/${incidentId}/insights`),
+
+  generateInsight: (incidentId: string, kind: InsightKind): Promise<Insight> =>
+    request<Insight>(`/incidents/${incidentId}/insights`, {
+      method: 'POST',
+      body: JSON.stringify({ kind }),
+    }),
+
+  deleteInsight: (incidentId: string, insightId: string): Promise<void> =>
+    request<void>(`/incidents/${incidentId}/insights/${insightId}`, { method: 'DELETE' }),
+};
+
+export type { Severity, IncidentStatus };
