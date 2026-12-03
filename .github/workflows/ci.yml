@@ -30,8 +30,6 @@ jobs:
       # every outbound connect fail, so a real call breaks the build instead of
       # quietly reaching the network.
       LLM_PROVIDER: mock
-      ANTHROPIC_API_KEY: ""
-      OPENAI_API_KEY: ""
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

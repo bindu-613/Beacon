@@ -50,7 +50,7 @@ export default function InsightsPanel({ incidentId }: Props) {
         </div>
         <p className="muted">
           {demoMode
-            ? 'No LLM provider is configured: the panels below are sample output assembled offline from the incident fields, not a model analysis. Set LLM_PROVIDER and an API key for real insights.'
+            ? 'No LLM provider is configured: the panels below are sample output assembled offline from the incident fields, not a model analysis. The public demo runs in demo mode.'
             : 'Generated from the incident description and notes. One current insight per kind.'}
         </p>
         {generate.isError && (

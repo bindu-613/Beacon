@@ -26,11 +26,9 @@ services:
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-incident}:${POSTGRES_PASSWORD:-incident}@db:5432/${POSTGRES_DB:-incident_tracker}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
       CORS_ORIGINS: '["http://localhost:${WEB_PORT:-8080}","http://127.0.0.1:${WEB_PORT:-8080}"]'
-      LLM_PROVIDER: ${LLM_PROVIDER:-mock}
-      LLM_MODEL: ${LLM_MODEL:-}
-      LLM_API_KEY: ${LLM_API_KEY:-}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      # The stack always runs the offline mock: no LLM key is passed in, so the
+      # deployed demo cannot call a real model or incur provider usage.
+      LLM_PROVIDER: mock
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-20}
     depends_on:
       db:
