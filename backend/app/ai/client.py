@@ -226,34 +226,36 @@ class MockProvider:
 
     def complete(self, *, system: str, prompt: str, max_tokens: int) -> LLMResponse:
         # The task marker lives in the system prompt; accept it in either field.
+        # The mock must never masquerade as an analysis: its reply says plainly
+        # that no model was called, and the UI labels the panel as demo mode.
         if "TASK: root_cause" in system or "TASK: root_cause" in prompt:
             payload = {
                 "likely_cause": (
-                    "Connection pool exhaustion in the affected service: a slow upstream call "
-                    "held connections until the pool was saturated."
+                    "Demo mode: no LLM provider is configured, so no root cause analysis was "
+                    "performed. Set LLM_PROVIDER plus an API key to have a model reason over the "
+                    "incident and its notes."
                 ),
-                "confidence": 0.55,
+                "confidence": 0.0,
                 "evidence": [
-                    "Timeouts reported in the incident timeline",
-                    "Impact limited to a single service boundary",
+                    "Placeholder produced by the offline mock provider",
+                    "The incident description and notes were not sent to any model",
                 ],
                 "next_steps": [
-                    "Raise the pool size and add a per-request statement timeout",
-                    "Add a saturation alert on pool wait time",
-                    "Capture a stack sample during the next occurrence",
+                    "Configure LLM_PROVIDER (anthropic, openai or bedrock) with an API key",
+                    "Regenerate this analysis once a provider is configured",
                 ],
             }
         else:
             payload = {
                 "summary": (
-                    "The incident affected a single service and was driven by elevated latency and "
-                    "timeouts. A temporary workaround was applied; the permanent fix and the "
-                    "confirming evidence are unknown from the recorded timeline."
+                    "Demo mode: no LLM provider is configured, so this is a placeholder rather than "
+                    "a summary of the incident. Set LLM_PROVIDER plus an API key to have a model "
+                    "read the description and timeline."
                 ),
                 "key_points": [
-                    "Latency and timeout errors observed in the incident timeline",
-                    "Impact stayed within one service boundary",
-                    "Workaround applied; root cause not yet confirmed",
+                    "Placeholder produced by the offline mock provider",
+                    "The incident description and notes were not sent to any model",
+                    "Configure LLM_PROVIDER=anthropic|openai|bedrock to generate real insights",
                 ],
             }
         text = json.dumps(payload)
@@ -359,7 +361,7 @@ def complete_with_retry(
             if not exc.retryable or attempts > settings.llm_max_retries:
                 break
             continue
-        except Exception as exc:  # defensive: a provider bug must not 500 the request
+        except Exception as exc:  # noqa: BLE001 - a provider bug must not 500 the request
             last_error = LLMError(f"{provider.name} provider raised {type(exc).__name__}")
             break
         else:
