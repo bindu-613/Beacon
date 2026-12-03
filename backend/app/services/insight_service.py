@@ -1,0 +1,229 @@
+from __future__ import annotations
+
+import json
+import logging
+from typing import Any
+from uuid import UUID
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.ai.base import LLMError, LLMProvider
+from app.ai.client import complete_with_retry
+from app.ai.prompts import PromptContext, build_prompt, truncate
+from app.core.config import Settings, get_settings
+from app.core.errors import AppError
+from app.models.ai_insight import AIInsight
+from app.models.enums import InsightKind, InsightStatus
+from app.models.incident import Incident
+from app.schemas.ai_insight import RootCausePayload, SummaryPayload
+from app.services.incident_service import get_incident
+
+logger = logging.getLogger("incident_tracker.insights")
+
+_PAYLOAD_MODELS = {
+    InsightKind.summary: SummaryPayload,
+    InsightKind.root_cause: RootCausePayload,
+}
+
+
+def list_insights(db: Session, incident_id: UUID) -> list[AIInsight]:
+    get_incident(db, incident_id)
+    return list(
+        db.scalars(
+            select(AIInsight)
+            .where(AIInsight.incident_id == incident_id)
+            .order_by(AIInsight.kind.asc())
+        ).all()
+    )
+
+
+def get_insight(db: Session, incident_id: UUID, insight_id: UUID) -> AIInsight:
+    insight = db.get(AIInsight, insight_id)
+    if insight is None or insight.incident_id != incident_id:
+        raise AppError(
+            404,
+            f"Insight {insight_id} not found for incident {incident_id}",
+            code="insight_not_found",
+        )
+    return insight
+
+
+def delete_insight(db: Session, incident_id: UUID, insight_id: UUID) -> None:
+    insight = get_insight(db, incident_id, insight_id)
+    db.delete(insight)
+    db.commit()
+
+
+def extract_json(text: str) -> dict[str, Any]:
+    """Pull the first JSON object out of a model reply (tolerates code fences)."""
+    candidate = text.strip()
+    if candidate.startswith("```"):
+        candidate = candidate.split("```")[1] if "```" in candidate[3:] else candidate[3:]
+        candidate = candidate.removeprefix("json").strip()
+
+    start = candidate.find("{")
+    end = candidate.rfind("}")
+    if start == -1 or end <= start:
+        raise LLMError("model reply contained no JSON object")
+
+    try:
+        parsed = json.loads(candidate[start : end + 1])
+    except json.JSONDecodeError as exc:
+        raise LLMError("model reply was not valid JSON") from exc
+
+    if not isinstance(parsed, dict):
+        raise LLMError("model reply was not a JSON object")
+    return parsed
+
+
+def parse_payload(kind: InsightKind, text: str) -> dict[str, Any]:
+    """Validate the model reply against the payload schema for ``kind``."""
+    model = _PAYLOAD_MODELS[kind]
+    payload = extract_json(text)
+    try:
+        validated = model.model_validate(payload)
+    except Exception as exc:
+        raise LLMError(f"model reply did not match the {kind.value} schema") from exc
+    return validated.model_dump()
+
+
+def _incident_notes(db: Session, incident: Incident, settings: Settings) -> tuple[list[str], bool]:
+    """Newest notes first, each truncated, within a combined character budget."""
+    notes = sorted(incident.notes, key=lambda note: note.created_at)[-settings.llm_max_notes :]
+    truncated = len(incident.notes) > len(notes)
+
+    rendered: list[str] = []
+    budget = settings.llm_max_context_chars
+    for note in notes:
+        body = truncate(note.body, settings.llm_max_note_chars)
+        if len(body) > budget:
+            body = truncate(body, max(budget, 80))
+            truncated = True
+        budget -= len(body)
+        if budget <= 0:
+            truncated = True
+            break
+        rendered.append(f"[{note.created_at.isoformat()}] {note.author} ({note.note_type}): {body}")
+
+    return rendered, truncated
+
+
+def build_context(
+    db: Session, incident: Incident, settings: Settings
+) -> tuple[PromptContext, dict[str, object]]:
+    notes, notes_truncated = _incident_notes(db, incident, settings)
+    description = incident.description
+    if description and len(description) > settings.llm_max_context_chars:
+        description = truncate(description, settings.llm_max_context_chars)
+        notes_truncated = True
+
+    context = PromptContext(
+        title=incident.title,
+        severity=incident.severity,
+        status=incident.status,
+        service=incident.service,
+        reporter=incident.reporter,
+        assignee=incident.assignee,
+        started_at=incident.started_at,
+        resolved_at=incident.resolved_at,
+        description=description,
+        notes=notes,
+        notes_truncated=notes_truncated,
+    )
+    stats = {"notes_used": len(notes), "notes_truncated": notes_truncated}
+    return context, stats
+
+
+def _get_or_create_row(db: Session, incident_id: UUID, kind: InsightKind) -> tuple[AIInsight, bool]:
+    row = db.scalar(
+        select(AIInsight).where(
+            AIInsight.incident_id == incident_id, AIInsight.kind == kind.value
+        )
+    )
+    if row is not None:
+        return row, False
+
+    row = AIInsight(incident_id=incident_id, kind=kind.value)
+    db.add(row)
+    return row, True
+
+
+def generate_insight(
+    db: Session,
+    incident: Incident,
+    kind: InsightKind,
+    provider: LLMProvider,
+    *,
+    settings: Settings | None = None,
+) -> AIInsight:
+    """Generate (or regenerate) the single insight row for ``kind``."""
+    settings = settings or get_settings()
+
+    row, created = _get_or_create_row(db, incident.id, kind)
+    if not created and row.status == InsightStatus.pending.value:
+        raise AppError(
+            409,
+            f"A '{kind.value}' insight for this incident is already being generated",
+            code="insight_pending",
+        )
+
+    row.status = InsightStatus.pending.value
+    row.error = None
+    db.commit()
+    db.refresh(row)
+
+    context, stats = build_context(db, incident, settings)
+    system, prompt = build_prompt(kind, context)
+    extra = {
+        "insight_kind": kind.value,
+        "incident_id": str(incident.id),
+        **stats,
+        "prompt_chars": len(prompt),
+    }
+
+    parsed: dict[str, Any] = {}
+
+    def _validate(reply) -> None:
+        parsed.clear()
+        parsed.update(parse_payload(kind, reply.text))
+
+    try:
+        response = complete_with_retry(
+            provider,
+            system=system,
+            prompt=prompt,
+            max_tokens=settings.llm_max_output_tokens,
+            settings=settings,
+            extra=extra,
+            parse=_validate,
+        )
+    except LLMError as exc:
+        row.status = InsightStatus.failed.value
+        row.error = str(exc)[:1000]
+        db.commit()
+        db.refresh(row)
+        logger.warning(
+            "insight generation failed",
+            extra={
+                "event": "insight_failed",
+                "incident_id": str(incident.id),
+                "insight_kind": kind.value,
+                "provider": provider.name,
+                "error": str(exc)[:300],
+            },
+        )
+        raise AppError(
+            502,
+            "AI insight generation failed; the failure was recorded on the insight",
+            code="insight_generation_failed",
+        ) from exc
+
+    row.status = InsightStatus.ready.value
+    row.content = response.text
+    row.payload = dict(parsed)
+    row.model = response.model
+    row.error = None
+    db.commit()
+    db.refresh(row)
+    return row

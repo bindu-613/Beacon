@@ -1,0 +1,251 @@
+"""Insight generation: payload validation, retry behaviour and CRUD."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.ai.base import LLMError, LLMResponse
+from app.api.deps import get_provider
+
+
+class FakeProvider:
+    """Records prompts and returns a canned reply (or a scripted failure)."""
+
+    name = "fake"
+    model = "fake-model-1"
+
+    def __init__(self, replies: list[object] | None = None) -> None:
+        self.calls: list[dict[str, str]] = []
+        self.replies = replies
+
+    def complete(self, *, system: str, prompt: str, max_tokens: int) -> LLMResponse:
+        self.calls.append({"system": system, "prompt": prompt, "max_tokens": str(max_tokens)})
+        reply = self.replies.pop(0) if self.replies else None
+        if isinstance(reply, Exception):
+            raise reply
+        if reply is None:
+            reply = json.dumps(
+                {
+                    "summary": "Database timeouts during checkout caused elevated latency.",
+                    "key_points": ["Timeouts on the primary", "Impact limited to checkout"],
+                }
+            )
+        return LLMResponse(text=str(reply), model=self.model, input_tokens=11, output_tokens=22)
+
+
+ROOT_CAUSE_JSON = json.dumps(
+    {
+        "likely_cause": "Connection pool exhaustion on the primary database.",
+        "confidence": 0.72,
+        "evidence": ["Timeouts in the timeline", "Pool wait alerts"],
+        "next_steps": ["Raise the pool size", "Add a statement timeout"],
+    }
+)
+
+
+@pytest.fixture()
+def provider(client: TestClient):
+    fake = FakeProvider()
+    client.app.dependency_overrides[get_provider] = lambda: fake
+    yield fake
+    client.app.dependency_overrides.pop(get_provider, None)
+
+
+def _with_replies(client: TestClient, provider: FakeProvider, replies: list[object]) -> None:
+    provider.replies = replies
+    client.app.dependency_overrides[get_provider] = lambda: provider
+
+
+def test_generate_summary_returns_validated_payload(client: TestClient, make_incident, provider) -> None:
+    incident = make_incident(description="Checkout 500s after the deploy.")
+
+    response = client.post(
+        f"/api/v1/incidents/{incident['id']}/insights", json={"kind": "summary"}
+    )
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["kind"] == "summary"
+    assert body["status"] == "ready"
+    assert body["model"] == "fake-model-1"
+    assert body["payload"]["summary"].startswith("Database timeouts")
+    assert body["payload"]["key_points"] == [
+        "Timeouts on the primary",
+        "Impact limited to checkout",
+    ]
+    assert provider.calls and "TASK: summary" in provider.calls[0]["system"]
+
+
+def test_generate_root_cause_payload_has_next_steps(client: TestClient, make_incident, provider) -> None:
+    incident = make_incident()
+    _with_replies(client, provider, [ROOT_CAUSE_JSON])
+
+    response = client.post(
+        f"/api/v1/incidents/{incident['id']}/insights", json={"kind": "root_cause"}
+    )
+
+    assert response.status_code == 200, response.text
+    payload = response.json()["payload"]
+    assert payload["likely_cause"].startswith("Connection pool exhaustion")
+    assert payload["confidence"] == 0.72
+    assert payload["next_steps"] == ["Raise the pool size", "Add a statement timeout"]
+    assert "TASK: root_cause" in provider.calls[0]["system"]
+
+
+def test_regenerating_replaces_the_single_row(client: TestClient, make_incident, provider) -> None:
+    incident = make_incident()
+    url = f"/api/v1/incidents/{incident['id']}/insights"
+
+    first = client.post(url, json={"kind": "summary"})
+    second = client.post(url, json={"kind": "summary"})
+
+    assert first.status_code == second.status_code == 200
+    assert first.json()["id"] == second.json()["id"]
+    listed = client.get(url).json()
+    assert len(listed) == 1
+
+
+def test_invalid_json_is_retried_once_then_recorded(client: TestClient, make_incident, provider) -> None:
+    incident = make_incident()
+    _with_replies(client, provider, ["not json at all", "still not json"])
+
+    response = client.post(
+        f"/api/v1/incidents/{incident['id']}/insights", json={"kind": "summary"}
+    )
+
+    assert response.status_code == 502, response.text
+    assert response.json()["code"] == "insight_generation_failed"
+    assert len(provider.calls) == 2
+
+    stored = client.get(f"/api/v1/incidents/{incident['id']}/insights").json()
+    assert stored[0]["status"] == "failed"
+    assert stored[0]["error"]
+
+
+def test_timeout_is_retried_and_can_succeed(client: TestClient, make_incident, provider) -> None:
+    incident = make_incident()
+    _with_replies(
+        client,
+        provider,
+        [LLMError("fake request timed out"), ROOT_CAUSE_JSON],
+    )
+
+    response = client.post(
+        f"/api/v1/incidents/{incident['id']}/insights", json={"kind": "root_cause"}
+    )
+
+    assert response.status_code == 200, response.text
+    assert len(provider.calls) == 2
+
+
+def test_non_retryable_error_fails_immediately(client: TestClient, make_incident, provider) -> None:
+    incident = make_incident()
+    _with_replies(client, provider, [LLMError("missing api key", retryable=False)])
+
+    response = client.post(
+        f"/api/v1/incidents/{incident['id']}/insights", json={"kind": "summary"}
+    )
+
+    assert response.status_code == 502
+    assert len(provider.calls) == 1
+
+
+def test_schema_mismatch_is_rejected(client: TestClient, make_incident, provider) -> None:
+    incident = make_incident()
+    _with_replies(
+        client,
+        provider,
+        [json.dumps({"likely_cause": "x", "confidence": 42}), "{}"],
+    )
+
+    response = client.post(
+        f"/api/v1/incidents/{incident['id']}/insights", json={"kind": "root_cause"}
+    )
+
+    assert response.status_code == 502
+    assert len(provider.calls) == 2
+
+
+def test_pending_row_conflicts(client: TestClient, make_incident, provider, db_session) -> None:
+    import uuid
+
+    from app.models.ai_insight import AIInsight
+
+    incident = make_incident()
+    db_session.add(
+        AIInsight(incident_id=uuid.UUID(incident["id"]), kind="summary", status="pending")
+    )
+    db_session.commit()
+
+    response = client.post(
+        f"/api/v1/incidents/{incident['id']}/insights", json={"kind": "summary"}
+    )
+
+    assert response.status_code == 409
+    assert response.json()["code"] == "insight_pending"
+
+
+def test_notes_are_truncated_in_the_prompt(client: TestClient, make_incident, provider) -> None:
+    incident = make_incident()
+    long_note = "retry storm " * 400
+    for index in range(3):
+        note = client.post(
+            f"/api/v1/incidents/{incident['id']}/notes",
+            json={"body": f"{long_note}{index}", "author": "dana"},
+        )
+        assert note.status_code == 201
+
+    response = client.post(
+        f"/api/v1/incidents/{incident['id']}/insights", json={"kind": "summary"}
+    )
+
+    assert response.status_code == 200, response.text
+    prompt = provider.calls[0]["prompt"]
+    assert "[truncated]" in prompt
+    assert len(prompt) < len(long_note) * 3
+
+
+def test_list_get_and_delete_insight(client: TestClient, make_incident, provider) -> None:
+    incident = make_incident()
+    url = f"/api/v1/incidents/{incident['id']}/insights"
+    created = client.post(url, json={"kind": "summary"}).json()
+
+    fetched = client.get(f"{url}/{created['id']}")
+    assert fetched.status_code == 200
+    assert fetched.json()["id"] == created["id"]
+
+    deleted = client.delete(f"{url}/{created['id']}")
+    assert deleted.status_code == 204
+    assert client.get(url).json() == []
+    assert client.get(f"{url}/{created['id']}").status_code == 404
+
+
+def test_unknown_incident_and_bad_kind(client: TestClient, provider) -> None:
+    missing = client.post(
+        "/api/v1/incidents/00000000-0000-0000-0000-000000000000/insights",
+        json={"kind": "summary"},
+    )
+    assert missing.status_code == 404
+
+    incident = client.post(
+        "/api/v1/incidents", json={"title": "Latency spike", "reporter": "dana"}
+    ).json()
+    bad_kind = client.post(
+        f"/api/v1/incidents/{incident['id']}/insights", json={"kind": "next_steps"}
+    )
+    assert bad_kind.status_code == 422
+
+
+def test_insight_of_another_incident_is_not_found(client: TestClient, make_incident, provider) -> None:
+    first = make_incident()
+    second = make_incident(title="Second incident")
+    created = client.post(
+        f"/api/v1/incidents/{first['id']}/insights", json={"kind": "summary"}
+    ).json()
+
+    response = client.get(f"/api/v1/incidents/{second['id']}/insights/{created['id']}")
+    assert response.status_code == 404
+    assert response.json()["code"] == "insight_not_found"
