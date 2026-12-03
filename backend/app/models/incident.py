@@ -53,13 +53,13 @@ class Incident(Base):
         DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
     )
 
-    notes: Mapped[list["IncidentNote"]] = relationship(
+    notes: Mapped[list[IncidentNote]] = relationship(
         back_populates="incident",
         cascade="all, delete-orphan",
         order_by="IncidentNote.created_at",
         passive_deletes=True,
     )
-    insights: Mapped[list["AIInsight"]] = relationship(
+    insights: Mapped[list[AIInsight]] = relationship(
         back_populates="incident",
         cascade="all, delete-orphan",
         passive_deletes=True,
