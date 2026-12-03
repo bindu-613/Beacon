@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Callable
+from datetime import datetime
 
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
@@ -136,6 +137,35 @@ def test_note_from_another_incident_is_not_found(
 
     assert response.status_code == 404
     assert response.json()["code"] == "note_not_found"
+
+
+def test_note_mutations_bump_the_incident_updated_at(
+    client: TestClient, make_incident: Callable[..., dict]
+) -> None:
+    incident = make_incident()
+    detail_url = f"/api/v1/incidents/{incident['id']}"
+
+    def updated_at() -> datetime:
+        return datetime.fromisoformat(client.get(detail_url).json()["updated_at"])
+
+    before = updated_at()
+
+    note = client.post(
+        f"{detail_url}/notes",
+        json={"body": "Triage started", "author": "oncall@platform"},
+    ).json()
+    after_create = updated_at()
+    assert after_create > before, "creating a note must bump the incident"
+
+    assert client.patch(
+        f"{detail_url}/notes/{note['id']}", json={"body": "Triage started, escalating"}
+    ).status_code == 200
+    after_update = updated_at()
+    assert after_update > after_create, "editing a note must bump the incident"
+
+    assert client.delete(f"{detail_url}/notes/{note['id']}").status_code == 204
+    after_delete = updated_at()
+    assert after_delete > after_update, "deleting a note must bump the incident"
 
 
 def test_deleting_an_incident_cascades_its_notes(

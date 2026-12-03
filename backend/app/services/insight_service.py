@@ -156,8 +156,12 @@ def generate_insight(
     provider: LLMProvider,
     *,
     settings: Settings | None = None,
-) -> AIInsight:
-    """Generate (or regenerate) the single insight row for ``kind``."""
+) -> tuple[AIInsight, bool]:
+    """Generate (or regenerate) the single insight row for ``kind``.
+
+    Returns the row and whether it was newly created (so the API can answer
+    201 for a create and 200 for a regeneration).
+    """
     settings = settings or get_settings()
 
     row, created = _get_or_create_row(db, incident.id, kind)
@@ -226,4 +230,4 @@ def generate_insight(
     row.error = None
     db.commit()
     db.refresh(row)
-    return row
+    return row, created

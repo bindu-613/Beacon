@@ -225,7 +225,8 @@ class MockProvider:
         self.model = model
 
     def complete(self, *, system: str, prompt: str, max_tokens: int) -> LLMResponse:
-        if "TASK: root_cause" in prompt:
+        # The task marker lives in the system prompt; accept it in either field.
+        if "TASK: root_cause" in system or "TASK: root_cause" in prompt:
             payload = {
                 "likely_cause": (
                     "Connection pool exhaustion in the affected service: a slow upstream call "
@@ -246,13 +247,13 @@ class MockProvider:
             payload = {
                 "summary": (
                     "The incident affected a single service and was driven by elevated latency and "
-                    "timeouts. Responders mitigated the impact and the service is being monitored "
-                    "for recurrence."
+                    "timeouts. A temporary workaround was applied; the permanent fix and the "
+                    "confirming evidence are unknown from the recorded timeline."
                 ),
                 "key_points": [
                     "Latency and timeout errors observed in the incident timeline",
                     "Impact stayed within one service boundary",
-                    "Mitigation applied; follow-up analysis in progress",
+                    "Workaround applied; root cause not yet confirmed",
                 ],
             }
         text = json.dumps(payload)

@@ -56,12 +56,15 @@ def create_note(db: Session, incident_id: UUID, payload: NoteCreate) -> Incident
 def update_note(
     db: Session, incident_id: UUID, note_id: UUID, payload: NoteUpdate
 ) -> IncidentNote:
-    get_incident(db, incident_id)
+    incident = get_incident(db, incident_id)
     note = _get_note(db, incident_id, note_id)
 
     for field, value in payload.model_dump(exclude_unset=True).items():
         if value is not None:
             setattr(note, field, value)
+
+    # Editing a note is activity on the incident too.
+    incident.updated_at = utcnow()
 
     db.commit()
     db.refresh(note)
@@ -69,7 +72,9 @@ def update_note(
 
 
 def delete_note(db: Session, incident_id: UUID, note_id: UUID) -> None:
-    get_incident(db, incident_id)
+    incident = get_incident(db, incident_id)
     note = _get_note(db, incident_id, note_id)
     db.delete(note)
+    # Removing a note changes the incident timeline, so bump the parent as well.
+    incident.updated_at = utcnow()
     db.commit()

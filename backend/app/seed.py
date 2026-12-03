@@ -419,7 +419,9 @@ def _build_incident(
 def _build_notes(
     rng: random.Random, scenario: dict[str, object], incident: Incident
 ) -> list[IncidentNote]:
-    window_end = incident.resolved_at or datetime.now(timezone.utc)
+    # Notes must sit inside the incident's own window: never before it started and
+    # never after its last update (resolved_at == updated_at once it is closed).
+    window_end = incident.updated_at
     window_start = incident.started_at
     span = max((window_end - window_start).total_seconds(), 900.0)
 

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import (
     JSON,
@@ -19,6 +19,9 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.timeutils import utcnow
 from app.db.base import Base
 from app.models.enums import InsightKind, InsightStatus, sql_values
+
+if TYPE_CHECKING:
+    from app.models.incident import Incident
 
 
 class AIInsight(Base):
