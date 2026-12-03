@@ -44,6 +44,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_exception_handlers(app)
     app.include_router(api_router, prefix=settings.api_prefix)
 
+    #: "demo" means the offline mock provider is active, so the UI must say so
+    #: instead of presenting canned text as an analysis.
+    ai_mode = "demo" if settings.llm_provider.strip().lower() == "mock" else "live"
+
     @app.get("/health", tags=["system"], summary="Liveness plus database probe")
     def health(db: Session = Depends(get_db)):
         try:
@@ -57,6 +61,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                     "database": "unavailable",
                     "environment": settings.environment,
                     "version": __version__,
+                    "ai_mode": ai_mode,
+                    "llm_provider": settings.llm_provider,
                 },
             )
 
@@ -65,6 +71,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "database": "ok",
             "environment": settings.environment,
             "version": __version__,
+            "ai_mode": ai_mode,
+            "llm_provider": settings.llm_provider,
         }
 
     return app
