@@ -38,4 +38,4 @@ class IncidentNote(Base):
         DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
     )
 
-    incident: Mapped["Incident"] = relationship(back_populates="notes")
+    incident: Mapped[Incident] = relationship(back_populates="notes")

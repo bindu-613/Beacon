@@ -1,5 +1,5 @@
 from app.models.ai_insight import AIInsight
-from app.models.enums import InsightKind, InsightStatus, IncidentStatus, NoteType, Severity
+from app.models.enums import IncidentStatus, InsightKind, InsightStatus, NoteType, Severity
 from app.models.incident import Incident
 from app.models.incident_note import IncidentNote
 

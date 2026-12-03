@@ -16,7 +16,7 @@ class SummaryPayload(APIModel):
     key_points: list[str] = Field(default_factory=list, max_length=10)
 
     @model_validator(mode="after")
-    def _clean_points(self) -> "SummaryPayload":
+    def _clean_points(self) -> SummaryPayload:
         self.key_points = [point.strip() for point in self.key_points if point.strip()]
         return self
 
@@ -30,7 +30,7 @@ class RootCausePayload(APIModel):
     next_steps: list[str] = Field(default_factory=list, max_length=10)
 
     @model_validator(mode="after")
-    def _clean_lists(self) -> "RootCausePayload":
+    def _clean_lists(self) -> RootCausePayload:
         self.evidence = [item.strip() for item in self.evidence if item.strip()]
         self.next_steps = [item.strip() for item in self.next_steps if item.strip()]
         return self

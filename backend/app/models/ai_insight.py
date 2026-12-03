@@ -56,4 +56,4 @@ class AIInsight(Base):
         DateTime(timezone=True), nullable=False, default=utcnow, onupdate=utcnow
     )
 
-    incident: Mapped["Incident"] = relationship(back_populates="insights")
+    incident: Mapped[Incident] = relationship(back_populates="insights")

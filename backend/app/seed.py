@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import random
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
@@ -460,7 +460,7 @@ def seed_incidents(
         session.execute(delete(Incident))
         session.commit()
 
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     combinations = [(scenario, region) for scenario in SCENARIOS for region in REGIONS]
     rng.shuffle(combinations)
 
