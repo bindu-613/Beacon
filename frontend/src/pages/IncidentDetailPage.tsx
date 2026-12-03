@@ -116,19 +116,25 @@ export default function IncidentDetailPage() {
             <dl className="meta-grid">
               <div>
                 <dt>Assignee</dt>
-                <dd>{incident.assignee ?? 'Unassigned'}</dd>
+                <dd title={incident.assignee ?? 'Unassigned'}>
+                  {incident.assignee ?? 'Unassigned'}
+                </dd>
               </div>
               <div>
                 <dt>Reporter</dt>
-                <dd>{incident.reporter}</dd>
+                <dd title={incident.reporter}>{incident.reporter}</dd>
               </div>
               <div>
                 <dt>Resolved</dt>
-                <dd>{incident.resolved_at ? formatDateTime(incident.resolved_at) : 'Not resolved'}</dd>
+                <dd title={incident.resolved_at ? formatDateTime(incident.resolved_at) : 'Not resolved'}>
+                  {incident.resolved_at ? formatDateTime(incident.resolved_at) : 'Not resolved'}
+                </dd>
               </div>
               <div>
                 <dt>Last update</dt>
-                <dd>{formatDateTime(incident.updated_at)}</dd>
+                <dd title={formatDateTime(incident.updated_at)}>
+                  {formatDateTime(incident.updated_at)}
+                </dd>
               </div>
             </dl>
           </section>

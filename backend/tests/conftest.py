@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterator
 
+import httpx
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import Engine, create_engine, event
@@ -14,6 +15,20 @@ import app.models  # noqa: F401  (registers all mappers)
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import create_app
+
+
+@pytest.fixture(autouse=True)
+def _block_network(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fail loudly if a test tries a real HTTP call (LLM providers included).
+
+    TestClient talks to the app in-process through ASGITransport, which does
+    not go through HTTPTransport, so only genuine network calls are blocked.
+    """
+
+    def _blocked(self, request):
+        raise RuntimeError(f"network access is disabled in tests: {request.url}")
+
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", _blocked)
 
 
 @pytest.fixture()

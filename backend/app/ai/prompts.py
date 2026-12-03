@@ -8,19 +8,43 @@ from app.models.enums import InsightKind
 
 TRUNCATION_MARKER = " …[truncated]"
 
+SHARED_RULES = (
+    "Grounding rules (apply to every sentence you write):\n"
+    "1. Use only the incident data below. Quote or paraphrase its concrete details: components, "
+    "endpoints, error messages and codes, deploy or change identifiers, job/index/query names, "
+    "tenant or region names, and the workarounds responders actually applied.\n"
+    "2. Never invent a fact, cause, owner, timeline or outcome that the data does not state.\n"
+    "3. Mirror the current status exactly. Use the words 'mitigated' or 'resolved' only when the "
+    "status below is mitigated/resolved/closed or a note explicitly says so; when the status is "
+    "open or in_progress, describe the incident as ongoing and say impact may still be active.\n"
+    "4. Separate workarounds (temporary measures that stopped the bleeding) from permanent fixes "
+    "(merged, deployed or scheduled). If only a workaround is recorded, state that the permanent "
+    "fix is unknown.\n"
+    "5. If a detail needed for the answer is missing from the data, say it is unknown instead of "
+    "guessing. Never fill gaps with plausible-sounding specifics."
+)
+
 SUMMARY_SYSTEM = (
-    "You are an incident response analyst writing for an engineering audience. "
-    "Summarise the incident from the supplied data only: what broke, who was affected, "
-    "and where it stands now. Do not invent facts. "
+    "You are an incident response analyst writing for the engineering team that owns the service.\n"
+    f"{SHARED_RULES}\n"
+    "Write a summary that names what broke, the specific component and error involved, who or what "
+    "was affected, what responders did (workaround versus permanent fix), and where the incident "
+    "stands right now.\n"
     "Reply with a single JSON object and nothing else, exactly matching: "
     '{"summary": string (2-4 sentences), "key_points": array of 3-6 short strings}. '
+    "Each key point must cite a concrete detail from the data, not a generic observation. "
     "TASK: summary"
 )
 
 ROOT_CAUSE_SYSTEM = (
-    "You are a senior site reliability engineer performing root cause analysis. "
-    "Use only the evidence in the supplied incident data. If the data is thin, say so "
-    "and lower the confidence instead of guessing. "
+    "You are a senior site reliability engineer performing root cause analysis.\n"
+    f"{SHARED_RULES}\n"
+    "Identify the most likely cause from the evidence in the data, and show the reasoning: which "
+    "specific log lines, error codes, queries, deploys or configuration changes support it. "
+    "If several causes fit, name the leading one and note the alternatives as unconfirmed. "
+    "Set confidence low (below 0.5) when the evidence is thin, and say what evidence is missing. "
+    "In next_steps, separate the immediate workaround from the permanent fix, and add the "
+    "investigation needed to confirm the cause.\n"
     "Reply with a single JSON object and nothing else, exactly matching: "
     '{"likely_cause": string, "confidence": number between 0 and 1, '
     '"evidence": array of short strings quoting or paraphrasing the data, '
@@ -63,7 +87,7 @@ def _render_context(context: PromptContext) -> str:
     lines = [
         f"Title: {context.title}",
         f"Severity: {context.severity}",
-        f"Status: {context.status}",
+        f"Current status: {context.status}",
         f"Service: {context.service or 'unknown'}",
         f"Reporter: {context.reporter}",
         f"Assignee: {context.assignee or 'unassigned'}",
@@ -71,21 +95,21 @@ def _render_context(context: PromptContext) -> str:
         f"Resolved: {context.resolved_at.isoformat() if context.resolved_at else 'not resolved'}",
         "",
         "Description:",
-        context.description or "(none provided)",
+        context.description or "(none provided — treat missing detail as unknown)",
         "",
-        "Timeline notes (oldest first):",
+        f"Timeline notes (oldest first, {len(context.notes)} included):",
     ]
 
     if context.notes:
         lines.extend(f"- {note}" for note in context.notes)
     else:
-        lines.append("- (no notes recorded)")
+        lines.append("- (no notes recorded — treat missing detail as unknown)")
 
     if context.notes_truncated:
         lines.append("")
         lines.append(
-            "Note: the timeline was truncated to fit the context budget; "
-            "older or very long notes may be shortened."
+            "Note: the timeline was truncated to fit the context budget; older or very long "
+            "notes may be shortened. Do not infer what was cut."
         )
 
     return "\n".join(lines)
@@ -95,9 +119,9 @@ def build_prompt(kind: InsightKind, context: PromptContext) -> tuple[str, str]:
     """Return ``(system, prompt)`` for the requested insight kind."""
     system = _SYSTEM_PROMPTS[kind]
     instruction = (
-        "Write the incident summary."
+        "Write the incident summary, naming the concrete details from the data below."
         if kind is InsightKind.summary
-        else "Perform the root cause analysis."
+        else "Perform the root cause analysis on the data below, citing specific evidence."
     )
     prompt = f"{instruction}\n\n{_render_context(context)}"
     return system, prompt

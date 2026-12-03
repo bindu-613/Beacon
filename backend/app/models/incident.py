@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import CheckConstraint, DateTime, Index, String, Text, Uuid
 from sqlalchemy.orm import Mapped, mapped_column, relationship
@@ -9,6 +10,10 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.core.timeutils import utcnow
 from app.db.base import Base
 from app.models.enums import IncidentStatus, Severity, sql_values
+
+if TYPE_CHECKING:  # names only exist for annotations; SQLAlchemy resolves them late
+    from app.models.ai_insight import AIInsight
+    from app.models.incident_note import IncidentNote
 
 
 class Incident(Base):

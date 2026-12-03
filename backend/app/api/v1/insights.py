@@ -28,17 +28,21 @@ def list_insights(
 @router.post(
     "",
     response_model=InsightRead,
-    status_code=status.HTTP_200_OK,
+    status_code=status.HTTP_201_CREATED,
     summary="Generate (or regenerate) an insight",
 )
 def generate_insight(
     incident_id: uuid.UUID,
     payload: InsightCreate,
+    response: Response,
     db: Session = Depends(get_db),
     provider: LLMProvider = Depends(get_provider),
 ) -> InsightRead:
     incident = get_incident(db, incident_id)
-    insight = insight_service.generate_insight(db, incident, payload.kind, provider)
+    insight, created = insight_service.generate_insight(db, incident, payload.kind, provider)
+    if not created:
+        # Regenerating replaces the existing row, so it is not a creation.
+        response.status_code = status.HTTP_200_OK
     return InsightRead.model_validate(insight)
 
 
