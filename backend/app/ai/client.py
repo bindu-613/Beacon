@@ -9,6 +9,7 @@ from typing import TypeVar
 import httpx
 
 from app.ai.base import LLMError, LLMProvider, LLMResponse
+from app.ai.mock import root_cause_payload, summary_payload
 from app.core.config import Settings
 
 logger = logging.getLogger("incident_tracker.llm")
@@ -226,38 +227,10 @@ class MockProvider:
 
     def complete(self, *, system: str, prompt: str, max_tokens: int) -> LLMResponse:
         # The task marker lives in the system prompt; accept it in either field.
-        # The mock must never masquerade as an analysis: its reply says plainly
-        # that no model was called, and the UI labels the panel as demo mode.
-        if "TASK: root_cause" in system or "TASK: root_cause" in prompt:
-            payload = {
-                "likely_cause": (
-                    "Demo mode: no LLM provider is configured, so no root cause analysis was "
-                    "performed. Set LLM_PROVIDER plus an API key to have a model reason over the "
-                    "incident and its notes."
-                ),
-                "confidence": 0.0,
-                "evidence": [
-                    "Placeholder produced by the offline mock provider",
-                    "The incident description and notes were not sent to any model",
-                ],
-                "next_steps": [
-                    "Configure LLM_PROVIDER (anthropic, openai or bedrock) with an API key",
-                    "Regenerate this analysis once a provider is configured",
-                ],
-            }
-        else:
-            payload = {
-                "summary": (
-                    "Demo mode: no LLM provider is configured, so this is a placeholder rather than "
-                    "a summary of the incident. Set LLM_PROVIDER plus an API key to have a model "
-                    "read the description and timeline."
-                ),
-                "key_points": [
-                    "Placeholder produced by the offline mock provider",
-                    "The incident description and notes were not sent to any model",
-                    "Configure LLM_PROVIDER=anthropic|openai|bedrock to generate real insights",
-                ],
-            }
+        # The reply quotes the incident's own details and always carries the demo
+        # label, so it can never pass as a hosted model's analysis.
+        wants_root_cause = "TASK: root_cause" in system or "TASK: root_cause" in prompt
+        payload = root_cause_payload(prompt) if wants_root_cause else summary_payload(prompt)
         text = json.dumps(payload)
         return LLMResponse(
             text=text,
