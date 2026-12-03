@@ -1,7 +1,13 @@
 .venv/
 __pycache__/
-*.pyc
-*.db
-.env
+*.py[cod]
 .pytest_cache/
+.ruff_cache/
+*.db
+*.sqlite3
+.env
+.env.*
+!.env.example
 tests/
+Dockerfile
+.dockerignore
