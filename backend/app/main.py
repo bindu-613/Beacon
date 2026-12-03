@@ -1,0 +1,73 @@
+from __future__ import annotations
+
+import logging
+
+from fastapi import Depends, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from sqlalchemy import text
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import Session
+
+from app import __version__
+from app.api.v1.router import api_router
+from app.core.config import Settings, get_settings
+from app.core.errors import register_exception_handlers
+from app.core.logging import configure_logging
+from app.db.session import get_db
+from app.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
+
+logger = logging.getLogger("incident_tracker.app")
+
+
+def create_app(settings: Settings | None = None) -> FastAPI:
+    settings = settings or get_settings()
+    configure_logging(settings.log_level)
+
+    app = FastAPI(
+        title=settings.app_name,
+        version=__version__,
+        description="Incident tracking API: incidents, notes and (later) AI insights.",
+    )
+
+    # RequestContextMiddleware is added last so it wraps CORS as well.
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=settings.cors_origins,
+        allow_credentials=True,
+        allow_methods=["*"],
+        allow_headers=["*"],
+        expose_headers=[REQUEST_ID_HEADER],
+    )
+    app.add_middleware(RequestContextMiddleware)
+
+    register_exception_handlers(app)
+    app.include_router(api_router, prefix=settings.api_prefix)
+
+    @app.get("/health", tags=["system"], summary="Liveness plus database probe")
+    def health(db: Session = Depends(get_db)):
+        try:
+            db.execute(text("SELECT 1"))
+        except SQLAlchemyError:
+            logger.exception("health check database probe failed")
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "status": "error",
+                    "database": "unavailable",
+                    "environment": settings.environment,
+                    "version": __version__,
+                },
+            )
+
+        return {
+            "status": "ok",
+            "database": "ok",
+            "environment": settings.environment,
+            "version": __version__,
+        }
+
+    return app
+
+
+app = create_app()
