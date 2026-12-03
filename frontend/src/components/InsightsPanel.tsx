@@ -1,6 +1,7 @@
 import {
   useDeleteInsight,
   useGenerateInsight,
+  useHealth,
   useInsights,
 } from '../api/hooks';
 import type {
@@ -32,16 +33,23 @@ export default function InsightsPanel({ incidentId }: Props) {
   const insightsQuery = useInsights(incidentId);
   const generate = useGenerateInsight(incidentId);
   const remove = useDeleteInsight(incidentId);
+  const health = useHealth();
 
   const insights = insightsQuery.data ?? [];
   const pendingKind = generate.isPending ? generate.variables : null;
+  const demoMode = health.data?.ai_mode === 'demo';
 
   return (
     <aside className="stack">
       <section className="card insights-head">
-        <h2>AI insights</h2>
+        <div className="card-head">
+          <h2>AI insights</h2>
+          {demoMode && <span className="pill demo">Demo mode</span>}
+        </div>
         <p className="muted">
-          Generated from the incident description and notes. One current insight per kind.
+          {demoMode
+            ? 'No LLM provider is configured, so these panels are labelled placeholders, not an analysis. Set LLM_PROVIDER and an API key to generate real insights.'
+            : 'Generated from the incident description and notes. One current insight per kind.'}
         </p>
         {generate.isError && (
           <ErrorNote
@@ -131,7 +139,9 @@ function InsightCard({ kind, insight, busy, deleting, onGenerate, onDelete }: Ca
 
       {ready && insight.model && (
         <footer className="insight-foot muted small">
-          {insight.model === 'mock-local' ? 'offline model (set LLM_PROVIDER)' : insight.model}
+          {insight.model === 'mock-local'
+            ? 'demo mode · mock-local (no model was called)'
+            : insight.model}
         </footer>
       )}
     </section>

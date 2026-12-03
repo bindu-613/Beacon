@@ -81,6 +81,15 @@ export interface Insight {
   updated_at: string;
 }
 
+export interface Health {
+  status: string;
+  database: string;
+  environment: string;
+  version: string;
+  ai_mode: 'demo' | 'live';
+  llm_provider: string;
+}
+
 export interface IncidentFilters {
   severity?: Severity;
   status?: IncidentStatus;
