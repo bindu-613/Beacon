@@ -4,10 +4,11 @@ An incident tracker with an AI insights layer. A React/Vite frontend talks to a
 FastAPI + SQLAlchemy API that stores incidents, their timeline notes, and one
 current AI insight per kind (`summary`, `root_cause`).
 
-The demo runs fully offline: the default provider is a local mock that reads the
-same prompt a real model would receive and is clearly labelled **Demo mode:
-sample AI output** in the UI. Point `LLM_PROVIDER` at a real model to swap it
-out; nothing else in the app changes.
+The demo runs fully offline: `LLM_PROVIDER` defaults to a local mock that reads
+the same prompt a real model would receive, and every AI panel is labelled
+**Demo mode: sample AI output**. The public demo never needs, reads or stores an
+LLM API key. To use a real model locally, set `LLM_PROVIDER` and the key in your
+own `.env`. The public demo runs in demo mode.
 
 ## Overview
 
@@ -81,6 +82,49 @@ Docker) → router → service → database; insight generation additionally bui
 prompt from the incident and its notes, calls the provider, validates the reply
 and upserts one row.
 
+## How the AI feature works
+
+The demo never calls a real model. `LLM_PROVIDER` defaults to `mock`, the
+deployed stack passes no key, and every AI panel carries the "Demo mode: sample
+AI output" badge (driven by `ai_mode: demo` from `/health`). Stored insights are
+tagged `mock-local`.
+
+**Provider interface.** `app/ai/base.py` defines a small `LLMProvider` protocol —
+`complete(*, system, prompt, max_tokens) -> LLMResponse` — and `build_provider()`
+picks the implementation from `LLM_PROVIDER`: `mock`, `anthropic` or `openai`
+(plain HTTP via httpx), or `bedrock` (optional `boto3` extra). Services depend on
+the protocol, never on a concrete client, so the demo, the tests and a real
+model share exactly one code path.
+
+**Prompt grounding.** `app/ai/prompts.py` renders one context per incident: the
+recorded fields plus a bounded window of timeline notes (`LLM_MAX_NOTES`,
+`LLM_MAX_NOTE_CHARS`, `LLM_MAX_CONTEXT_CHARS`, shortened with an explicit
+marker). The system rules forbid inventing causes, owners or outcomes, require
+concrete details (components, error codes, limits, workarounds), force the
+wording to mirror the real status — `mitigated`/`resolved` only when the status
+or a note says so — and require separating workarounds from permanent fixes.
+
+**Schema validation.** A reply is parsed as JSON and validated against the
+Pydantic schema for its kind (`SummaryPayload`, `RootCausePayload`) before
+anything is written. Bad JSON or a shape mismatch is an `LLMError`, then a
+stored `failed` insight and a 502 — never a half-valid row rendered in the UI.
+
+**Timeouts and retries.** Each call is bounded by `LLM_TIMEOUT_SECONDS` and is
+retried at most `LLM_MAX_RETRIES` times (default 1), and only for retryable
+failures: timeouts, 5xx and 408/409/425/429. A missing key or an unknown
+provider fails immediately. One structured log line per call records provider,
+model, attempts, latency and token counts — never prompts or keys.
+
+**The mock provider.** `app/ai/mock.py` reads the rendered prompt the way a model
+would, extracts the incident's real details (error codes, components, memory
+limits, quoted notes) and assembles a deterministic reply stamped with the demo
+label, with `confidence: 0.0` on root causes. It powers the public demo and every
+backend test, so transport, grounding, validation and storage are all exercised
+without network access.
+
+**Optional local real-model use.** To use a real model locally, set
+`LLM_PROVIDER` and the key in your own `.env`. The public demo runs in demo mode.
+
 ## Tech stack
 
 | Area | Choice | Why |
@@ -119,8 +163,10 @@ bun run dev      # http://127.0.0.1:5173, proxies /api and /health to :8000
 ```
 
 `backend/.env` is optional: everything has a working default, and
-`LLM_PROVIDER=mock` needs no key at all. Add `LLM_PROVIDER=anthropic` or
-`openai` plus the matching key only if you want real model output.
+`LLM_PROVIDER=mock` needs no key at all — that is the mode the public demo runs
+in. A real model is a personal, local-only choice: set `LLM_PROVIDER` to
+`anthropic` or `openai` and put your own key in `backend/.env`. Nothing in the
+deployed stack reads such a key.
 
 ## Reset and reseed the demo data
 
@@ -215,7 +261,7 @@ typecheck, tests and production build, then a job that validates
   prompt, so the demo exercises the real plumbing rather than a shortcut.
 - **Timeout plus one retry.** A single `LLM_TIMEOUT_SECONDS` bound and
   `LLM_MAX_RETRIES=1` keep a slow provider from holding a request open; each
-  call logs exactly one line so cost and latency are visible.
+  call logs exactly one line so latency and token usage are visible.
 - **Idempotent seeding.** Demo data is keyed on deterministic titles, so
   reseeding never duplicates rows, hand-deleted incidents come back, and
   user-created incidents are untouched.
@@ -230,7 +276,7 @@ typecheck, tests and production build, then a job that validates
 
 - **Real-provider evaluation.** The mock shows the plumbing; the next step is a
   scored evaluation set of seeded incidents to compare prompts and models, with
-  token/cost reporting per insight.
+  token-usage reporting per insight.
 - **Streaming insights.** SSE for token-by-token output, with the stored row
   written once the stream completes.
 - **Auth and per-user data.** Accounts, ownership of incidents, and audit
