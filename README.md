@@ -4,7 +4,98 @@ An incident tracker with an AI insights layer. A React/Vite frontend talks to a
 FastAPI + SQLAlchemy API that stores incidents, their timeline notes, and one
 current AI insight per kind (`summary`, `root_cause`).
 
-## How to run locally
+The demo runs fully offline: the default provider is a local mock that reads the
+same prompt a real model would receive and is clearly labelled **Demo mode:
+sample AI output** in the UI. Point `LLM_PROVIDER` at a real model to swap it
+out; nothing else in the app changes.
+
+## Overview
+
+Beacon is the responder's view of an incident: what is broken, how bad it is,
+who is on it, what has happened since, and what the timeline suggests. The
+insights layer sits beside the timeline rather than replacing it — every
+generated insight is grounded in the incident description and notes, stored as
+a row you can inspect or delete, and never presented as a live model answer
+when it came from the mock.
+
+## Features
+
+**Incidents**
+- Create, read, update and delete incidents (`sev1`–`sev4`, `open` → `closed`).
+- List with filters (status, severity, service, assignee, free-text `q`, created
+  date range), sorting and pagination.
+- Aggregate counts from `/incidents/stats` drive the list-page summary.
+- Server-side validation: severity/status enums, `resolved_at >= started_at`,
+  trimmed strings, bounded note length.
+
+**Timeline notes**
+- Append-only timeline per incident (`update`, `comment`, `system`), paginated,
+  editable and deletable, and cascade-deleted with the incident.
+- Note mutations bump the incident's `updated_at`, so "last activity" stays true.
+
+**AI insights**
+- Two kinds per incident — `summary` and `root_cause` (with next steps inside
+  it) — one current row each; regenerating replaces the row instead of piling up
+  versions.
+- Output is validated before it is stored (Pydantic), so a bad model response
+  surfaces as a clean 502 rather than broken JSON in the database.
+- The offline mock quotes real details from the description and notes (error
+  codes, components, memory limits) and never claims something was mitigated or
+  resolved unless the status or a note says so.
+
+**Operational niceties**
+- `/health` reports API, database and AI mode (`demo` vs `live`), used by the
+  container healthchecks and by the frontend to decide whether to show the badge.
+- JSON logs, one line per request with a request ID that is echoed back in the
+  `X-Request-ID` header and included in error bodies.
+
+## Architecture
+
+> Placeholder: the diagram below is a sketch; a rendered version will replace it.
+
+```
+┌──────────────────────────┐        ┌───────────────────────────────┐
+│  React + Vite (SPA)      │        │  FastAPI                      │
+│  TanStack Query          │ /api   │  routers → services → models  │
+│  pages: list / detail /  │ ─────► │  Pydantic schemas             │
+│  new incident            │        │  providers: mock | anthropic  │
+└──────────────────────────┘        │             openai | bedrock  │
+                                    └───────────────┬───────────────┘
+                                                    │ SQLAlchemy 2
+                                        ┌───────────▼───────────┐
+                                        │ SQLite (local)        │
+                                        │ Postgres (compose)    │
+                                        └───────────────────────┘
+```
+
+| Layer | Where | Responsibility |
+|---|---|---|
+| API | `backend/app/api/v1/` | HTTP shape, status codes, pagination |
+| Services | `backend/app/services/` | Transactions, invariants (e.g. one insight per kind) |
+| Models | `backend/app/models/` | SQLAlchemy tables, enums, constraints |
+| Providers | `backend/app/ai/` | Prompt building, LLM client, timeout/retry, mock |
+| UI | `frontend/src/pages`, `components` | List, detail + timeline, insight panels |
+
+Request path in short: browser → `/api/v1/...` (proxied by Vite in dev, nginx in
+Docker) → router → service → database; insight generation additionally builds a
+prompt from the incident and its notes, calls the provider, validates the reply
+and upserts one row.
+
+## Tech stack
+
+| Area | Choice | Why |
+|---|---|---|
+| Backend | Python 3.12, FastAPI | Typed request/response models, cheap to test with `TestClient` |
+| ORM | SQLAlchemy 2 + Alembic | Explicit transactions, migrations checked into the repo |
+| Validation | Pydantic v2 / pydantic-settings | Same models validate the API and the LLM replies |
+| Database | SQLite locally, Postgres 16 in Docker | Zero setup to demo, a real database when containerised |
+| Frontend | React 18, TypeScript, Vite | Fast dev loop, typed API client |
+| Data fetching | TanStack Query | Cache invalidation after mutations without hand-rolled state |
+| Styling | Plain CSS | One stylesheet, no build-time design system to explain |
+| Tests | pytest (+ `TestClient`), vitest + Testing Library | Backend behaviour and the demo-badge rendering |
+| Tooling | ruff, tsc, Docker Compose, GitHub Actions | Lint, types, reproducible stack, CI on every push |
+
+## Run locally
 
 Backend (SQLite by default):
 
@@ -26,6 +117,10 @@ cd frontend
 bun install
 bun run dev      # http://127.0.0.1:5173, proxies /api and /health to :8000
 ```
+
+`backend/.env` is optional: everything has a working default, and
+`LLM_PROVIDER=mock` needs no key at all. Add `LLM_PROVIDER=anthropic` or
+`openai` plus the matching key only if you want real model output.
 
 ## Reset and reseed the demo data
 
@@ -54,7 +149,7 @@ rm incident_tracker.db
 .venv/Scripts/python.exe -m app.seed
 ```
 
-## How to run with Docker
+## Run with Docker
 
 The stack is Postgres 16 + the FastAPI image + nginx serving the built frontend:
 
@@ -84,7 +179,67 @@ to drop the database volume as well.
 ## Testing
 
 ```bash
-cd backend && .venv/Scripts/python.exe -m pytest
+cd backend && .venv/Scripts/python.exe -m pytest        # 72 tests, includes the offline guard
 cd backend && .venv/Scripts/python.exe -m ruff check .
+cd frontend && bun run test                             # vitest + Testing Library
 cd frontend && bun run typecheck && bun run build
 ```
+
+The backend suite is offline by construction: `tests/conftest.py` installs an
+autouse guard that blocks every httpx transport and every non-loopback socket
+connect, and `tests/test_network_guard.py` asserts that guard is really in
+place. A test that tried to reach a real provider would fail loudly instead of
+passing by accident. Everything runs against an in-memory SQLite database
+created per test.
+
+CI (`.github/workflows/ci.yml`) runs the same commands on every push to `main`
+and on pull requests: ruff + pytest with `LLM_PROVIDER=mock`, then the frontend
+typecheck, tests and production build, then a job that validates
+`docker-compose.yml` and builds both images.
+
+## Design decisions
+
+- **One current insight per kind.** A unique constraint on
+  `(incident_id, kind)` plus an upsert in the service means "the summary" is a
+  single row that gets replaced, not an ever-growing history. The API answers
+  201 when it creates and 200 when it replaces.
+- **Insights are rows, not a response.** Storing them makes the panel
+  reproducible, inspectable and deletable, and keeps the UI honest about what
+  the model saw at that moment.
+- **Validate model output like any other input.** Provider replies go through
+  Pydantic before they touch the database; invalid output is a 502 with a
+  request ID, never malformed JSON on the page.
+- **Prompt grounding over clever prompting.** The prompt carries the incident
+  fields plus a bounded, truncated window of notes, and instructs the model not
+  to claim mitigation without evidence. The mock reads that same rendered
+  prompt, so the demo exercises the real plumbing rather than a shortcut.
+- **Timeout plus one retry.** A single `LLM_TIMEOUT_SECONDS` bound and
+  `LLM_MAX_RETRIES=1` keep a slow provider from holding a request open; each
+  call logs exactly one line so cost and latency are visible.
+- **Idempotent seeding.** Demo data is keyed on deterministic titles, so
+  reseeding never duplicates rows, hand-deleted incidents come back, and
+  user-created incidents are untouched.
+- **Structured logging with request IDs.** Middleware assigns or propagates
+  `X-Request-ID`, logs one JSON line per request, and echoes the ID in error
+  bodies — enough to follow a failure without a logging stack.
+- **Boring infrastructure.** SQLite for local runs, Postgres only via a driver
+  extra; the same image runs both. Healthchecks at every layer make
+  `docker compose up` deterministic instead of "wait and retry".
+
+## Future work
+
+- **Real-provider evaluation.** The mock shows the plumbing; the next step is a
+  scored evaluation set of seeded incidents to compare prompts and models, with
+  token/cost reporting per insight.
+- **Streaming insights.** SSE for token-by-token output, with the stored row
+  written once the stream completes.
+- **Auth and per-user data.** Accounts, ownership of incidents, and audit
+  trails — `author` is free text today on purpose.
+- **Search.** SQLite `LIKE` is fine for 50 incidents; full-text search or
+  Postgres `tsvector` for real volume.
+- **Lifecycle automation.** Auto-open/postmortem documents, SLA timers and
+  Slack/PagerDuty ingestion.
+- **Better failure UX.** Queue insight generation so a provider outage never
+  affects incident CRUD, and surface retry state in the panel.
+- **Deeper tests.** Playwright for the detail flow, contract tests for the
+  OpenAPI schema, and Postgres in CI rather than SQLite only.
