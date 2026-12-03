@@ -4,11 +4,16 @@ import { api } from './client';
 import type { IncidentFilters, IncidentInput, InsightKind, NoteInput } from './types';
 
 export const queryKeys = {
+  health: ['health'] as const,
   stats: ['incidents', 'stats'] as const,
   incidents: (filters: IncidentFilters) => ['incidents', 'list', filters] as const,
   incident: (id: string) => ['incidents', 'detail', id] as const,
   insights: (id: string) => ['incidents', 'insights', id] as const,
 };
+
+export function useHealth() {
+  return useQuery({ queryKey: queryKeys.health, queryFn: () => api.health(), staleTime: 5 * 60_000 });
+}
 
 export function useStats() {
   return useQuery({ queryKey: queryKeys.stats, queryFn: () => api.stats() });

@@ -492,6 +492,15 @@ textarea:focus {
   white-space: nowrap;
 }
 
+.pill.demo {
+  color: var(--sev3);
+  background: rgba(255, 209, 102, 0.12);
+  border-color: rgba(255, 209, 102, 0.35);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  font-size: 0.66rem;
+}
+
 .pill.subtle {
   color: var(--muted);
   border-color: var(--border);

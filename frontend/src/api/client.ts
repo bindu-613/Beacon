@@ -1,4 +1,5 @@
 import type {
+  Health,
   Incident,
   IncidentDetail,
   IncidentFilters,
@@ -51,10 +52,10 @@ function detailMessage(detail: unknown, fallback: string): string {
   return fallback;
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+async function request<T>(path: string, init?: RequestInit, prefix = API_PREFIX): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(`${API_PREFIX}${path}`, {
+    response = await fetch(`${prefix}${path}`, {
       ...init,
       headers: {
         'content-type': 'application/json',
@@ -101,6 +102,9 @@ function toQuery(params: Record<string, string | number | undefined>): string {
 }
 
 export const api = {
+  // /health lives outside the /api/v1 prefix.
+  health: (): Promise<Health> => request<Health>('/health', undefined, ''),
+
   stats: (): Promise<IncidentStats> => request<IncidentStats>('/incidents/stats'),
 
   listIncidents: (filters: IncidentFilters = {}): Promise<Page<Incident>> =>
