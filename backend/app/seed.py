@@ -374,6 +374,27 @@ SCENARIOS: list[dict[str, object]] = [
 ]
 
 
+def _combinations() -> list[tuple[dict[str, object], str]]:
+    """Deterministic (scenario, region) order.
+
+    Repeated runs must pick the same set of incidents, otherwise a second seed
+    would add new rows instead of recognising the existing ones. The order still
+    covers every scenario before repeating one, so a 50-incident seed spans the
+    whole catalogue of support scenarios.
+    """
+    regions = len(REGIONS)
+    scenarios = len(SCENARIOS)
+    return [
+        (SCENARIOS[index % scenarios], REGIONS[(index // scenarios) % regions])
+        for index in range(scenarios * regions)
+    ]
+
+
+def _incident_title(scenario: dict[str, object], region: str) -> str:
+    """Stable natural key used to keep repeated seed runs from duplicating rows."""
+    return f"{scenario['title']} ({region})"
+
+
 def _build_incident(
     rng: random.Random, scenario: dict[str, object], region: str, now: datetime
 ) -> Incident:
@@ -402,7 +423,7 @@ def _build_incident(
     )
 
     return Incident(
-        title=f"{scenario['title']} ({region})",
+        title=_incident_title(scenario, region),
         description=str(scenario["description"]),
         severity=severity.value,
         status=incident_status.value,
@@ -446,13 +467,15 @@ def _build_notes(
 
 def seed_incidents(
     session: Session, *, count: int = 50, reset: bool = False, rng: random.Random
-) -> tuple[int, int]:
-    existing = session.scalar(select(func.count()).select_from(Incident)) or 0
-    if existing and not reset:
-        raise SystemExit(
-            f"Database already contains {existing} incidents; re-run with --reset to reseed."
-        )
+) -> tuple[int, int, int]:
+    """Create the demo dataset, skipping incidents that already exist.
 
+    Incidents are keyed on their generated title, so running the seed twice is a
+    no-op for the rows it already created instead of duplicating them. Incidents
+    that were deleted by hand are recreated on the next run.
+
+    Returns ``(incidents_created, notes_created, incidents_skipped)``.
+    """
     if reset:
         # Delete children first so this works even without ON DELETE CASCADE.
         session.execute(delete(AIInsight))
@@ -460,17 +483,25 @@ def seed_incidents(
         session.execute(delete(Incident))
         session.commit()
 
+    existing_titles = set(session.scalars(select(Incident.title)))
+
     now = datetime.now(UTC)
-    combinations = [(scenario, region) for scenario in SCENARIOS for region in REGIONS]
-    rng.shuffle(combinations)
+    combinations = _combinations()
 
     seeded_incidents = 0
     seeded_notes = 0
+    skipped_incidents = 0
     for index in range(count):
         scenario, region = combinations[index % len(combinations)]
+        title = _incident_title(scenario, region)
+        if title in existing_titles:
+            skipped_incidents += 1
+            continue
+
         incident = _build_incident(rng, scenario, region, now)
         session.add(incident)
         session.flush()  # assigns the UUID used by the notes
+        existing_titles.add(title)
 
         for note in _build_notes(rng, scenario, incident):
             session.add(note)
@@ -478,7 +509,7 @@ def seed_incidents(
         seeded_incidents += 1
 
     session.commit()
-    return seeded_incidents, seeded_notes
+    return seeded_incidents, seeded_notes, skipped_incidents
 
 
 def main() -> None:
@@ -492,7 +523,7 @@ def main() -> None:
 
     session_factory = get_session_factory()
     with session_factory() as session:
-        incidents, notes = seed_incidents(
+        incidents, notes, skipped = seed_incidents(
             session,
             count=args.count,
             reset=args.reset,
@@ -503,6 +534,8 @@ def main() -> None:
         ).all()
 
     print(f"Seeded {incidents} incidents and {notes} notes into {get_settings().database_url}")
+    if skipped:
+        print(f"  skipped {skipped} incidents that were already seeded")
     for status_value, total in sorted(breakdown):
         print(f"  {status_value:12s} {total}")
 
