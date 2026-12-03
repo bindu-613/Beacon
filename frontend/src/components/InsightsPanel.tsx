@@ -16,6 +16,8 @@ interface Props {
   incidentId: string;
 }
 
+const DEMO_BADGE = 'Demo mode: sample AI output';
+
 const COPY: Record<InsightKind, { title: string; blurb: string; cta: string }> = {
   summary: {
     title: 'AI summary',
@@ -44,11 +46,11 @@ export default function InsightsPanel({ incidentId }: Props) {
       <section className="card insights-head">
         <div className="card-head">
           <h2>AI insights</h2>
-          {demoMode && <span className="pill demo">Demo mode</span>}
+          {demoMode && <span className="pill demo">{DEMO_BADGE}</span>}
         </div>
         <p className="muted">
           {demoMode
-            ? 'No LLM provider is configured, so these panels are labelled placeholders, not an analysis. Set LLM_PROVIDER and an API key to generate real insights.'
+            ? 'No LLM provider is configured: the panels below are sample output assembled offline from the incident fields, not a model analysis. Set LLM_PROVIDER and an API key for real insights.'
             : 'Generated from the incident description and notes. One current insight per kind.'}
         </p>
         {generate.isError && (
@@ -140,7 +142,7 @@ function InsightCard({ kind, insight, busy, deleting, onGenerate, onDelete }: Ca
       {ready && insight.model && (
         <footer className="insight-foot muted small">
           {insight.model === 'mock-local'
-            ? 'demo mode · mock-local (no model was called)'
+            ? 'sample output · mock-local (no model was called)'
             : insight.model}
         </footer>
       )}
