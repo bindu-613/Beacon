@@ -32,15 +32,14 @@ class Settings(BaseSettings):
     # --- Rate limiting ------------------------------------------------------
     # Protects the demo server from one client dominating it. In-memory and
     # per-process: enough for a single API container, not a distributed quota.
-    rate_limit_enabled: bool = True
+    # A limit of 0 disables that bucket.
     rate_limit_window_seconds: int = 60
-    #: Requests per window, per client IP, across the API.
-    rate_limit_requests: int = 120
-    #: Tighter budget for insight generation (the slowest endpoint).
-    rate_limit_insight_requests: int = 5
-    #: Behind nginx the TCP peer is the proxy, so the client IP comes from
-    #: X-Forwarded-For. Turn this off if the API is reachable directly.
-    rate_limit_trust_forwarded_for: bool = True
+    #: Insight generation, the slowest write.
+    rate_limit_insight_requests: int = 10
+    #: Every other write (POST/PUT/PATCH/DELETE).
+    rate_limit_write_requests: int = 60
+    #: Only honour X-Forwarded-For when the API sits behind a proxy that sets it.
+    trusted_proxy: bool = False
 
     # --- AI insights -----------------------------------------------------
     # "mock" works offline; set LLM_PROVIDER=anthropic|openai|bedrock for a real model.

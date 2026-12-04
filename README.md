@@ -47,10 +47,10 @@ when it came from the mock.
 **Operational niceties**
 - `/health` reports API, database and AI mode (`demo` vs `live`), used by the
   container healthchecks and by the frontend to decide whether to show the badge.
-- Per-client-IP rate limits keep the public demo responsive for everyone: a
-  general budget for the API plus a tighter one for insight generation, with a
-  `429`, a `Retry-After` header and a logged `rate_limited` event. `/health` is
-  exempt so a healthcheck can never lock itself out.
+- Per-client-IP write limits keep the public demo responsive for everyone: 60
+  writes a minute, and 10 insight generations a minute, returning `429` with
+  `Retry-After` and a logged `rate_limited` event. Reads and `/health` are never
+  budgeted, and a limit of `0` turns a bucket off.
 - JSON logs, one line per request with a request ID that is echoed back in the
   `X-Request-ID` header and included in error bodies.
 
@@ -272,12 +272,14 @@ typecheck, tests and production build, then a job that validates
 - **Structured logging with request IDs.** Middleware assigns or propagates
   `X-Request-ID`, logs one JSON line per request, and echoes the ID in error
   bodies — enough to follow a failure without a logging stack.
-- **Rate limits sized for one server.** The public demo is a single API
-  container, so the budgets are an in-memory sliding window keyed by client IP
-  (read from `X-Forwarded-For`, since nginx is the TCP peer), not a distributed
-  quota. They exist to stop one client from saturating the server: insight
-  generation gets a much smaller allowance than reads, and every refusal returns
-  `429` with `Retry-After` and a structured log line.
+- **Rate limits sized for one server.** The budgets are an in-memory sliding
+  window inside the API process, keyed by client IP. `X-Forwarded-For` is only
+  honoured when `TRUSTED_PROXY=true` (compose sets it, because nginx overwrites
+  the header with the address it actually saw); with several uvicorn workers
+  each worker keeps its own counters, so a real multi-worker deployment needs a
+  shared store such as Redis or a limiter at the API gateway. Writes are
+  budgeted, reads are not: insight generation gets 10 a minute, other writes 60,
+  and every refusal is `429` with `Retry-After` and a structured log line.
 - **Boring infrastructure.** SQLite for local runs, Postgres only via a driver
   extra; the same image runs both. Healthchecks at every layer make
   `docker compose up` deterministic instead of "wait and retry".

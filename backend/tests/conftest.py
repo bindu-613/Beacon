@@ -108,7 +108,9 @@ def db_session(engine: Engine) -> Iterator[Session]:
 def client(db_session: Session) -> Iterator[TestClient]:
     # Budgets stay off for the shared client so unrelated suites are unaffected;
     # tests/test_rate_limit.py builds its own app with explicit limits.
-    settings = get_settings().model_copy(update={"rate_limit_enabled": False})
+    settings = get_settings().model_copy(
+        update={"rate_limit_insight_requests": 0, "rate_limit_write_requests": 0}
+    )
     application = create_app(settings)
     application.dependency_overrides[get_db] = lambda: db_session
     with TestClient(application) as test_client:
