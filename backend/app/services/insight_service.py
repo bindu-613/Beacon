@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.ai.base import LLMError, LLMProvider
@@ -13,6 +15,7 @@ from app.ai.client import complete_with_retry
 from app.ai.prompts import PromptContext, build_prompt, truncate
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
+from app.core.timeutils import to_utc, utcnow
 from app.models.ai_insight import AIInsight
 from app.models.enums import InsightKind, InsightStatus
 from app.models.incident import Incident
@@ -135,18 +138,99 @@ def build_context(
     return context, stats
 
 
-def _get_or_create_row(db: Session, incident_id: UUID, kind: InsightKind) -> tuple[AIInsight, bool]:
-    row = db.scalar(
+def stale_pending_after(settings: Settings) -> timedelta:
+    """How long a pending row may sit before it is treated as abandoned.
+
+    A generation is bounded by one timeout per attempt plus the retry budget, so
+    anything older than that plus a 30 second cushion cannot still be running.
+    """
+    return timedelta(
+        seconds=settings.llm_timeout_seconds * (settings.llm_max_retries + 1) + 30
+    )
+
+
+def _is_stale_pending(row: AIInsight, settings: Settings) -> bool:
+    if row.status != InsightStatus.pending.value or row.updated_at is None:
+        return False
+    age = utcnow() - to_utc(row.updated_at)
+    return age > stale_pending_after(settings)
+
+
+def _ensure_claimable(row: AIInsight, kind: InsightKind, settings: Settings) -> None:
+    """Refuse to join a generation that is still running; take over abandoned ones."""
+    if row.status != InsightStatus.pending.value:
+        return
+    if _is_stale_pending(row, settings):
+        logger.warning(
+            "taking over a stale pending insight",
+            extra={
+                "event": "insight_stale_takeover",
+                "incident_id": str(row.incident_id),
+                "insight_kind": kind.value,
+                "insight_id": str(row.id),
+                "updated_at": row.updated_at.isoformat(),
+            },
+        )
+        return
+    raise AppError(
+        409,
+        f"A '{kind.value}' insight for this incident is already being generated",
+        code="insight_pending",
+    )
+
+
+def _load_row(db: Session, incident_id: UUID, kind: InsightKind) -> AIInsight | None:
+    return db.scalar(
         select(AIInsight).where(
             AIInsight.incident_id == incident_id, AIInsight.kind == kind.value
         )
     )
-    if row is not None:
-        return row, False
 
+
+def _insert_row(db: Session, incident_id: UUID, kind: InsightKind) -> AIInsight:
+    """Insert the first row for ``(incident, kind)``, committed on its own.
+
+    Split out so a concurrent insert can be recognised as an ``IntegrityError``
+    and reconciled by reloading the row the other request created.
+    """
     row = AIInsight(incident_id=incident_id, kind=kind.value)
     db.add(row)
-    return row, True
+    db.commit()
+    db.refresh(row)
+    return row
+
+
+def _claim_row(
+    db: Session, incident_id: UUID, kind: InsightKind, settings: Settings
+) -> tuple[AIInsight, bool]:
+    """Get or create the row for ``(incident, kind)`` for this generation."""
+    row = _load_row(db, incident_id, kind)
+    if row is not None:
+        _ensure_claimable(row, kind, settings)
+        return row, False
+
+    try:
+        return _insert_row(db, incident_id, kind), True
+    except IntegrityError:
+        # Two first requests raced; the slower insert lost. Use the committed row.
+        db.rollback()
+        existing = _load_row(db, incident_id, kind)
+        if existing is None:
+            raise AppError(
+                409,
+                f"Another request is creating the '{kind.value}' insight; retry",
+                code="insight_conflict",
+            ) from None
+        logger.warning(
+            "concurrent insight insert reconciled",
+            extra={
+                "event": "insight_insert_conflict",
+                "incident_id": str(incident_id),
+                "insight_kind": kind.value,
+            },
+        )
+        _ensure_claimable(existing, kind, settings)
+        return existing, False
 
 
 def generate_insight(
@@ -164,13 +248,7 @@ def generate_insight(
     """
     settings = settings or get_settings()
 
-    row, created = _get_or_create_row(db, incident.id, kind)
-    if not created and row.status == InsightStatus.pending.value:
-        raise AppError(
-            409,
-            f"A '{kind.value}' insight for this incident is already being generated",
-            code="insight_pending",
-        )
+    row, created = _claim_row(db, incident.id, kind, settings)
 
     row.status = InsightStatus.pending.value
     row.error = None
