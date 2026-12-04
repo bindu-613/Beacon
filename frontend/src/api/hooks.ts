@@ -72,6 +72,9 @@ export function useInsights(incidentId: string | undefined) {
     queryKey: queryKeys.insights(incidentId ?? 'unknown'),
     queryFn: () => api.listInsights(incidentId as string),
     enabled: Boolean(incidentId),
+    // Poll only while a generation is running, so a pending panel fills itself in.
+    refetchInterval: (query) =>
+      query.state.data?.some((insight) => insight.status === 'pending') ? 3_000 : false,
   });
 }
 

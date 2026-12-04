@@ -40,6 +40,20 @@ export function label(value: string): string {
   return value.replace(/_/g, ' ').replace(/\b\w/g, (char) => char.toUpperCase());
 }
 
+const RESOLVED_STATUSES = new Set(['resolved', 'closed']);
+
+/** "Open for 3h 0m" until the incident is resolved or closed, then "Resolved after 3h 0m". */
+export function durationLabel(
+  status: string,
+  startedAt: string,
+  resolvedAt: string | null,
+): string {
+  const duration = durationSince(startedAt, resolvedAt);
+  return RESOLVED_STATUSES.has(status)
+    ? `Resolved after ${duration}`
+    : `Open for ${duration}`;
+}
+
 export function durationSince(start: string, end: string | null): string {
   const startDate = new Date(start).getTime();
   const endDate = end ? new Date(end).getTime() : Date.now();

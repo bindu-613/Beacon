@@ -6,7 +6,7 @@ import { SEVERITIES, STATUSES, type IncidentStatus, type Severity } from '../api
 import { ErrorNote, SeverityBadge, StatusBadge } from '../components/Badges';
 import InsightsPanel from '../components/InsightsPanel';
 import NotesPanel from '../components/NotesPanel';
-import { durationSince, formatDateTime, label } from '../lib/format';
+import { durationLabel, formatDateTime, label } from '../lib/format';
 
 export default function IncidentDetailPage() {
   const { incidentId } = useParams<{ incidentId: string }>();
@@ -61,7 +61,9 @@ export default function IncidentDetailPage() {
           <div className="badge-row">
             <SeverityBadge severity={incident.severity} />
             <StatusBadge status={incident.status} />
-            <span className="muted">open for {durationSince(incident.started_at, incident.resolved_at)}</span>
+            <span className="muted">
+              {durationLabel(incident.status, incident.started_at, incident.resolved_at)}
+            </span>
           </div>
           <h1>{incident.title}</h1>
           <p className="muted">
