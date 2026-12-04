@@ -2,7 +2,16 @@ from __future__ import annotations
 
 from functools import lru_cache
 
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from sqlalchemy.engine import make_url
+from sqlalchemy.exc import ArgumentError
+
+#: Passwords that ship with local/compose defaults. A public deployment must not
+#: accept any of them.
+_WEAK_DATABASE_PASSWORDS = frozenset(
+    {"", "incident", "postgres", "password", "changeme", "secret"}
+)
 
 
 class Settings(BaseSettings):
@@ -57,6 +66,32 @@ class Settings(BaseSettings):
     llm_max_notes: int = 20
     llm_max_note_chars: int = 1200
     llm_max_context_chars: int = 8000
+
+    @model_validator(mode="after")
+    def _refuse_development_database_password(self) -> Settings:
+        """Fail fast instead of serving a public demo on a guessable database.
+
+        Only enforced when ``ENVIRONMENT=production``, so local runs and tests
+        keep their zero-config defaults.
+        """
+        if self.environment.strip().lower() not in {"production", "prod"}:
+            return self
+
+        try:
+            password = make_url(self.database_url).password
+        except ArgumentError as exc:
+            raise ValueError(
+                "DATABASE_URL could not be parsed; expected something like "
+                "postgresql+psycopg://user:password@db:5432/incident_tracker"
+            ) from exc
+
+        if password is None or password.strip().lower() in _WEAK_DATABASE_PASSWORDS:
+            raise ValueError(
+                "ENVIRONMENT=production refuses the development database password. "
+                "Set POSTGRES_PASSWORD in the production .env to a long random value "
+                "(for example `openssl rand -hex 24`), then restart the stack."
+            )
+        return self
 
 
 @lru_cache

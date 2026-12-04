@@ -1,0 +1,120 @@
+# Production stack for one EC2 instance: the same three services as
+# docker-compose.yml, tuned for a small public demo.
+#
+#   cp .env.prod.example .env      # fill in POSTGRES_PASSWORD, CORS_ORIGINS, AWS_REGION
+#   docker compose -f docker-compose.prod.yml up -d --build
+#
+# Differences from docker-compose.yml:
+#   * only `web` publishes a port (80 -> nginx's internal 8080); the API and
+#     Postgres are reachable only on the compose network
+#   * ENVIRONMENT=production, so the API refuses a development database password
+#   * api and web logs go to CloudWatch Logs (/beacon/api, /beacon/web)
+#   * pinned image tags and non-root containers (see the Dockerfiles)
+#
+# See docs/deploy-aws.md for the full walkthrough.
+name: beacon
+
+services:
+  db:
+    image: postgres:16.9-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-incident_tracker}
+      POSTGRES_USER: ${POSTGRES_USER:-incident}
+      POSTGRES_PASSWORD: "${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env to a long random value}"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    restart: unless-stopped
+    logging:
+      # Postgres stays on the instance: the app's JSON request logs are what
+      # you debug with, and a capped json-file keeps the disk bounded.
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  api:
+    build:
+      context: ./backend
+    environment:
+      ENVIRONMENT: production
+      # psycopg 3 driver, installed by the image's `.[postgres]` extra.
+      DATABASE_URL: "postgresql+psycopg://${POSTGRES_USER:-incident}:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env to a long random value}@db:5432/${POSTGRES_DB:-incident_tracker}"
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # The browser only talks to nginx (same origin), so CORS is belt and
+      # braces — but it must name the public origin, never localhost.
+      CORS_ORIGINS: "${CORS_ORIGINS:?set CORS_ORIGINS to the public origin in .env}"
+      # Always the offline mock: no LLM key is passed to this container, so the
+      # deployed demo cannot call a real model or spend provider credits.
+      LLM_PROVIDER: mock
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-20}
+      # nginx overwrites X-Forwarded-For with the address it actually saw, so
+      # the rate limiter can bucket per real client IP.
+      TRUSTED_PROXY: "true"
+      RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
+      RATE_LIMIT_WRITE_REQUESTS: ${RATE_LIMIT_WRITE_REQUESTS:-60}
+      RATE_LIMIT_INSIGHT_REQUESTS: ${RATE_LIMIT_INSIGHT_REQUESTS:-10}
+      AWS_REGION: ${AWS_REGION:-us-east-1}
+    depends_on:
+      db:
+        condition: service_healthy
+    # No `ports:` on purpose: only the web container may reach the API.
+    healthcheck:
+      test:
+        [
+          "CMD-SHELL",
+          "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)\"",
+        ]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: awslogs
+      options:
+        awslogs-group: /beacon/api
+        awslogs-region: ${AWS_REGION:?set AWS_REGION in .env}
+        awslogs-stream: api
+        # Create the group if it is missing, so a deleted group does not
+        # crash-loop the API. Retention is set once in the console.
+        awslogs-create-group: "true"
+
+  web:
+    build:
+      context: ./frontend
+    environment:
+      BACKEND_URL: http://api:8000
+    depends_on:
+      api:
+        condition: service_healthy
+    # 80 -> 8080 because nginx runs unprivileged as uid 101.
+    ports:
+      - "80:8080"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1:8080/ || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 6
+      start_period: 10s
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    logging:
+      driver: awslogs
+      options:
+        awslogs-group: /beacon/web
+        awslogs-region: ${AWS_REGION:?set AWS_REGION in .env}
+        awslogs-stream: web
+        awslogs-create-group: "true"
+
+volumes:
+  # Named volume: `docker compose down` keeps it, `down -v` drops it.
+  db-data:
