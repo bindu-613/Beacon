@@ -1,14 +1,18 @@
 from __future__ import annotations
 
 import logging
+import re
 import time
 import uuid
 
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
-from starlette.responses import Response
+from starlette.responses import JSONResponse, Response
 
+from app.core.config import Settings
 from app.core.context import request_id_ctx
+from app.core.errors import error_body
+from app.core.rate_limit import SlidingWindowLimiter
 
 logger = logging.getLogger("incident_tracker.http")
 
@@ -59,3 +63,76 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             return response
         finally:
             request_id_ctx.reset(token)
+
+
+class RateLimitMiddleware(BaseHTTPMiddleware):
+    """Per-client-IP request budgets, so one client cannot dominate the demo.
+
+    Two buckets: a general ceiling for the API and a tighter one for insight
+    generation, which holds a request open longest. ``/health`` is exempt so a
+    container healthcheck can never lock itself out.
+    """
+
+    def __init__(self, app, settings: Settings) -> None:
+        super().__init__(app)
+        self._enabled = settings.rate_limit_enabled
+        self._general_limit = settings.rate_limit_requests
+        self._insight_limit = settings.rate_limit_insight_requests
+        self._trust_forwarded_for = settings.rate_limit_trust_forwarded_for
+        self._insight_path = re.compile(
+            rf"^{re.escape(settings.api_prefix)}/incidents/[^/]+/insights/?$"
+        )
+        self.limiter = SlidingWindowLimiter(
+            window_seconds=settings.rate_limit_window_seconds
+        )
+
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+        if not self._enabled or request.url.path == "/health":
+            return await call_next(request)
+
+        bucket, limit = (
+            ("insight", self._insight_limit)
+            if self._is_insight_generation(request)
+            else ("api", self._general_limit)
+        )
+        client = self._client_ip(request)
+        decision = self.limiter.hit(f"{bucket}:{client}", limit)
+
+        if not decision.allowed:
+            logger.warning(
+                "request rate limited",
+                extra={
+                    "event": "rate_limited",
+                    "bucket": bucket,
+                    "client_ip": client,
+                    "limit": limit,
+                    "retry_after_seconds": decision.retry_after,
+                    "method": request.method,
+                    "path": request.url.path,
+                },
+            )
+            return JSONResponse(
+                status_code=429,
+                content=error_body(
+                    "Too many requests. This demo limits how often one client can call the "
+                    f"API; try again in {decision.retry_after} seconds.",
+                    "rate_limited",
+                ),
+                headers={"Retry-After": str(decision.retry_after)},
+            )
+
+        return await call_next(request)
+
+    def _is_insight_generation(self, request: Request) -> bool:
+        return request.method == "POST" and bool(
+            self._insight_path.match(request.url.path)
+        )
+
+    def _client_ip(self, request: Request) -> str:
+        if self._trust_forwarded_for:
+            forwarded = request.headers.get("x-forwarded-for")
+            if forwarded:
+                # The last hop is the address our nginx saw; earlier entries can
+                # be supplied by the client, so they must not pick the bucket.
+                return forwarded.split(",")[-1].strip() or "unknown"
+        return request.client.host if request.client else "unknown"

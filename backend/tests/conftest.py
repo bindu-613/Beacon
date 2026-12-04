@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 import app.models  # noqa: F401  (registers all mappers)
+from app.core.config import get_settings
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import create_app
@@ -105,7 +106,10 @@ def db_session(engine: Engine) -> Iterator[Session]:
 
 @pytest.fixture()
 def client(db_session: Session) -> Iterator[TestClient]:
-    application = create_app()
+    # Budgets stay off for the shared client so unrelated suites are unaffected;
+    # tests/test_rate_limit.py builds its own app with explicit limits.
+    settings = get_settings().model_copy(update={"rate_limit_enabled": False})
+    application = create_app(settings)
     application.dependency_overrides[get_db] = lambda: db_session
     with TestClient(application) as test_client:
         yield test_client

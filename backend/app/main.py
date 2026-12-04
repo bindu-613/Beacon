@@ -15,7 +15,7 @@ from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
 from app.db.session import get_db
-from app.middleware import REQUEST_ID_HEADER, RequestContextMiddleware
+from app.middleware import REQUEST_ID_HEADER, RateLimitMiddleware, RequestContextMiddleware
 
 logger = logging.getLogger("incident_tracker.app")
 
@@ -30,7 +30,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         description="Incident tracking API: incidents, notes and (later) AI insights.",
     )
 
-    # RequestContextMiddleware is added last so it wraps CORS as well.
+    # RequestContextMiddleware is added last so it wraps CORS and rate limiting
+    # too: a 429 still gets a request ID, an echoed header and a log line.
     app.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -39,6 +40,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         allow_headers=["*"],
         expose_headers=[REQUEST_ID_HEADER],
     )
+    app.add_middleware(RateLimitMiddleware, settings=settings)
     app.add_middleware(RequestContextMiddleware)
 
     register_exception_handlers(app)
