@@ -10,6 +10,16 @@ the same prompt a real model would receive, and every AI panel is labelled
 LLM API key. To use a real model locally, set `LLM_PROVIDER` and the key in your
 own `.env`. The public demo runs in demo mode.
 
+## Live demo
+
+**TODO: add the public URL here.** Replace this paragraph with the Elastic IP or
+domain once you have worked through [`docs/deploy-aws.md`](docs/deploy-aws.md) —
+for example `http://203.0.113.10`. Nothing is spent when a visitor clicks
+around: the deployment runs the mock provider and holds no API key.
+
+A two-minute interview walkthrough lives in
+[`docs/demo-script.md`](docs/demo-script.md).
+
 ## Overview
 
 Beacon is the responder's view of an incident: what is broken, how bad it is,
@@ -56,21 +66,19 @@ when it came from the mock.
 
 ## Architecture
 
-> Placeholder: the diagram below is a sketch; a rendered version will replace it.
+The public demo runs on a single EC2 instance; the deploy guide and the cost
+breakdown are in [`docs/deploy-aws.md`](docs/deploy-aws.md). The browser only
+ever talks to the `web` container — the API and the database stay on the private
+Docker network.
 
-```
-┌──────────────────────────┐        ┌───────────────────────────────┐
-│  React + Vite (SPA)      │        │  FastAPI                      │
-│  TanStack Query          │ /api   │  routers → services → models  │
-│  pages: list / detail /  │ ─────► │  Pydantic schemas             │
-│  new incident            │        │  providers: mock | anthropic  │
-└──────────────────────────┘        │             openai | bedrock  │
-                                    └───────────────┬───────────────┘
-                                                    │ SQLAlchemy 2
-                                        ┌───────────▼───────────┐
-                                        │ SQLite (local)        │
-                                        │ Postgres (compose)    │
-                                        └───────────────────────┘
+```mermaid
+flowchart LR
+    B["Browser<br/>React SPA"] -->|"HTTP :80<br/>(or HTTPS :443)"| W["web container<br/>nginx, non-root uid 101<br/>static build + /api proxy"]
+    W -->|"/api/v1, /health"| A["api container<br/>FastAPI + uvicorn<br/>alembic upgrade head on start"]
+    A -->|"SQLAlchemy 2 / psycopg 3"| D[("db container<br/>PostgreSQL 16<br/>named volume db-data")]
+    A -->|"LLM_PROVIDER=mock<br/>no key, no network"| M["mock provider<br/>in process"]
+    A -.->|"awslogs driver"| CA[("/beacon/api<br/>CloudWatch Logs<br/>7 days")]
+    W -.->|"awslogs driver"| CW[("/beacon/web<br/>CloudWatch Logs<br/>7 days")]
 ```
 
 | Layer | Where | Responsibility |
@@ -215,6 +223,12 @@ Configuration comes from the environment: copy `.env.example` to `.env` to chang
 ports, database credentials or the LLM provider (`LLM_PROVIDER=mock` keeps everything
 offline and labels the panels as demo mode). No secrets are committed.
 
+For the public deployment, use the production file instead —
+`docker compose -f docker-compose.prod.yml up -d --build`. It publishes only
+port 80, keeps the API and Postgres off the host, sets `ENVIRONMENT=production`
+(so the API refuses the development database password), and ships api/web logs to
+CloudWatch. [`docs/deploy-aws.md`](docs/deploy-aws.md) is the step-by-step.
+
 ```bash
 cp .env.example .env          # optional, the defaults above apply otherwise
 docker compose up --build -d  # start
@@ -298,6 +312,41 @@ suite). A final job validates `docker-compose.yml` and builds both images.
   `docker compose up` deterministic instead of "wait and retry". The detail
   endpoint eager-loads notes only for `?include=notes`, so the common read stays
   a single statement.
+
+## Security and cost notes
+
+- **Demo mode, always.** The deployed stack pins `LLM_PROVIDER=mock` and passes
+  no key, so the public demo cannot call a paid model. Every AI panel carries the
+  "Demo mode: sample AI output" badge, and the real-provider path (with its
+  tests) stays available for local use only.
+- **Small public surface.** Only nginx publishes a port — 80, plus 443 if Caddy
+  is in front. The API and Postgres are reachable only inside the Compose
+  network; Postgres publishes no port at all.
+- **Containers run unprivileged.** The API runs as uid 10001, nginx as uid 101
+  (`nginxinc/nginx-unprivileged`) on port 8080, both with `no-new-privileges`,
+  both base images pinned to patch releases.
+- **No secret in git.** The production `.env` exists only on the instance, mode
+  600, created from `.env.prod.example`. CI never receives it. The instance role
+  can do exactly one thing: write to `/beacon/api` and `/beacon/web`.
+- **The database password is checked.** With `ENVIRONMENT=production` the API
+  refuses to start on the development default and explains why in one line,
+  instead of serving a demo on a guessable password.
+- **Abuse limits.** Writes are rate limited per client IP — 10 insight
+  generations and 60 other writes a minute — reads are free, and each refusal is
+  a logged `429` with `Retry-After`. The counters are per process, so this is a
+  demo-shaped control, not a WAF.
+- **No auth, by design.** Every visitor can read and write every incident and
+  `author` is free text. That is the demo; it is stated here and in the API docs.
+- **Bounded logs.** Request logs go to CloudWatch with 7-day retention; Postgres
+  logs stay in a capped `json-file` (10 MB × 3) so the disk cannot fill.
+- **Backups are simple and honest.** A nightly `pg_dump` on the box, kept for 14
+  days, restorable with a documented command. It survives a bad migration, not a
+  lost instance — copy dumps off the instance (or move to a managed database)
+  before calling it production-grade.
+- **Cost.** About $4/month inside the 12-month free tier and about $12/month
+  after it, dominated by the instance and the public IPv4 address; CloudWatch at
+  this volume is cents. The deploy guide lists every line item and every resource
+  to delete, because the cheapest bill is a deleted resource.
 
 ## Limitations
 
