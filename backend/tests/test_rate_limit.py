@@ -1,4 +1,4 @@
-"""Per-client budgets protect the demo server; `/health` stays reachable."""
+"""Per-client write budgets: insight generation and every other write."""
 
 from __future__ import annotations
 
@@ -23,13 +23,13 @@ INCIDENT = {
 
 @contextmanager
 def limited_client(db_session: Session, **overrides: object) -> Iterator[TestClient]:
-    """App with explicit budgets; other suites run with them switched off."""
+    """App with explicit budgets; other suites run with both buckets off."""
     settings = Settings(
         **{
-            "rate_limit_enabled": True,
             "rate_limit_window_seconds": 60,
-            "rate_limit_requests": 10,
-            "rate_limit_insight_requests": 5,
+            "rate_limit_insight_requests": 10,
+            "rate_limit_write_requests": 60,
+            "trusted_proxy": True,
             **overrides,
         }
     )
@@ -40,11 +40,19 @@ def limited_client(db_session: Session, **overrides: object) -> Iterator[TestCli
     application.dependency_overrides.clear()
 
 
-def test_general_budget_answers_429_with_retry_after(db_session: Session) -> None:
-    with limited_client(db_session, rate_limit_requests=2) as client:
-        assert client.get("/api/v1/incidents").status_code == 200
-        assert client.get("/api/v1/incidents").status_code == 200
-        response = client.get("/api/v1/incidents")
+def test_writes_under_the_limit_pass(db_session: Session) -> None:
+    with limited_client(db_session, rate_limit_write_requests=3) as client:
+        codes = [client.post("/api/v1/incidents", json=INCIDENT).status_code for _ in range(3)]
+
+    assert codes == [201, 201, 201]
+
+
+def test_writes_over_the_limit_return_429_with_retry_after(db_session: Session) -> None:
+    with limited_client(db_session, rate_limit_write_requests=2) as client:
+        for _ in range(2):
+            assert client.post("/api/v1/incidents", json=INCIDENT).status_code == 201
+        response = client.post("/api/v1/incidents", json=INCIDENT)
+        read_after = client.get("/api/v1/incidents")
 
     assert response.status_code == 429
     retry_after = int(response.headers["Retry-After"])
@@ -52,81 +60,113 @@ def test_general_budget_answers_429_with_retry_after(db_session: Session) -> Non
 
     body = response.json()
     assert body["code"] == "rate_limited"
-    assert "Too many requests" in body["detail"]
-    # The request context still wraps the limiter, so the 429 is traceable.
     assert body["request_id"]
     assert response.headers["X-Request-ID"] == body["request_id"]
 
+    # Reads are not budgeted, so the UI can still show what exists.
+    assert read_after.status_code == 200
 
-def test_insight_generation_has_its_own_tighter_budget(db_session: Session) -> None:
+
+def test_insight_generation_has_its_own_budget(db_session: Session) -> None:
     with limited_client(
-        db_session, rate_limit_requests=20, rate_limit_insight_requests=1
+        db_session, rate_limit_write_requests=20, rate_limit_insight_requests=1
     ) as client:
         incident = client.post("/api/v1/incidents", json=INCIDENT).json()
-        insights_url = f"/api/v1/incidents/{incident['id']}/insights"
+        url = f"/api/v1/incidents/{incident['id']}/insights"
 
-        first = client.post(insights_url, json={"kind": "summary"})
-        second = client.post(insights_url, json={"kind": "root_cause"})
-        # Reading the incident is a different bucket, so it still works.
-        still_served = client.get(f"/api/v1/incidents/{incident['id']}")
+        first = client.post(url, json={"kind": "summary"})
+        second = client.post(url, json={"kind": "root_cause"})
+        other_write = client.patch(
+            f"/api/v1/incidents/{incident['id']}", json={"severity": "sev1"}
+        )
 
     assert first.status_code == 201
     assert second.status_code == 429
     assert second.json()["code"] == "rate_limited"
-    assert "Retry-After" in second.headers
-    assert still_served.status_code == 200
+    # A separate bucket: the insight budget being spent does not block writes.
+    assert other_write.status_code == 200
+
+
+def test_a_zero_limit_disables_that_bucket(db_session: Session) -> None:
+    with limited_client(
+        db_session, rate_limit_write_requests=0, rate_limit_insight_requests=0
+    ) as client:
+        writes = [client.post("/api/v1/incidents", json=INCIDENT).status_code for _ in range(5)]
+
+    assert writes == [201] * 5
+
+
+def test_health_and_reads_are_never_budgeted(db_session: Session) -> None:
+    with limited_client(db_session, rate_limit_write_requests=1) as client:
+        health = [client.get("/health").status_code for _ in range(5)]
+        reads = [client.get("/api/v1/incidents").status_code for _ in range(5)]
+
+    assert health == [200] * 5
+    assert reads == [200] * 5
 
 
 def test_budgets_are_tracked_per_client_ip(db_session: Session) -> None:
     first_client = {"X-Forwarded-For": "203.0.113.7"}
-    # Last hop wins: a client cannot pick a fresh bucket by prepending a value.
     second_client = {"X-Forwarded-For": "198.51.100.9, 203.0.113.8"}
 
-    with limited_client(db_session, rate_limit_requests=1) as client:
-        assert client.get("/api/v1/incidents", headers=first_client).status_code == 200
-        assert client.get("/api/v1/incidents", headers=first_client).status_code == 429
-        neighbour = client.get("/api/v1/incidents", headers=second_client)
+    with limited_client(db_session, rate_limit_write_requests=1) as client:
+        assert client.post("/api/v1/incidents", json=INCIDENT, headers=first_client).status_code == 201
+        assert client.post("/api/v1/incidents", json=INCIDENT, headers=first_client).status_code == 429
+        neighbour = client.post("/api/v1/incidents", json=INCIDENT, headers=second_client)
 
-    assert neighbour.status_code == 200
+    assert neighbour.status_code == 201
+
+
+def test_forwarded_header_is_ignored_without_a_trusted_proxy(db_session: Session) -> None:
+    with limited_client(
+        db_session, trusted_proxy=False, rate_limit_write_requests=1
+    ) as client:
+        first = client.post(
+            "/api/v1/incidents", json=INCIDENT, headers={"X-Forwarded-For": "203.0.113.7"}
+        )
+        second = client.post(
+            "/api/v1/incidents", json=INCIDENT, headers={"X-Forwarded-For": "9.9.9.9"}
+        )
+
+    assert first.status_code == 201
+    assert second.status_code == 429, "an untrusted header must not create a new bucket"
 
 
 def test_prepended_forwarded_header_cannot_escape_the_budget(db_session: Session) -> None:
-    with limited_client(db_session, rate_limit_requests=1) as client:
-        honest = client.get(
-            "/api/v1/incidents", headers={"X-Forwarded-For": "198.51.100.9, 203.0.113.7"}
+    with limited_client(db_session, rate_limit_write_requests=1) as client:
+        honest = client.post(
+            "/api/v1/incidents",
+            json=INCIDENT,
+            headers={"X-Forwarded-For": "198.51.100.9, 203.0.113.7"},
         )
-        spoofed = client.get(
-            "/api/v1/incidents", headers={"X-Forwarded-For": "9.9.9.9, 203.0.113.7"}
+        spoofed = client.post(
+            "/api/v1/incidents",
+            json=INCIDENT,
+            headers={"X-Forwarded-For": "9.9.9.9, 203.0.113.7"},
         )
 
-    assert honest.status_code == 200
+    assert honest.status_code == 201
     assert spoofed.status_code == 429
 
 
-def test_health_is_exempt_so_healthchecks_cannot_lock_themselves_out(
-    db_session: Session,
-) -> None:
-    with limited_client(db_session, rate_limit_requests=1) as client:
-        codes = [client.get("/health").status_code for _ in range(5)]
+def test_counters_are_isolated_between_apps(db_session: Session) -> None:
+    """A fresh app (as each test gets) starts from an empty budget."""
+    with limited_client(db_session, rate_limit_write_requests=1) as first_app:
+        assert first_app.post("/api/v1/incidents", json=INCIDENT).status_code == 201
+        assert first_app.post("/api/v1/incidents", json=INCIDENT).status_code == 429
 
-    assert codes == [200] * 5
-
-
-def test_budgets_can_be_switched_off(db_session: Session) -> None:
-    with limited_client(db_session, rate_limit_enabled=False, rate_limit_requests=1) as client:
-        codes = [client.get("/api/v1/incidents").status_code for _ in range(4)]
-
-    assert codes == [200] * 4
+    with limited_client(db_session, rate_limit_write_requests=1) as second_app:
+        assert second_app.post("/api/v1/incidents", json=INCIDENT).status_code == 201
 
 
-def test_sliding_window_frees_slots_once_the_window_passes() -> None:
+def test_sliding_window_resets_after_it_expires() -> None:
     now = [1_000.0]
     limiter = SlidingWindowLimiter(window_seconds=60, clock=lambda: now[0])
 
-    assert limiter.hit("api:203.0.113.7", 1).allowed
-    denied = limiter.hit("api:203.0.113.7", 1)
+    assert limiter.hit("write:203.0.113.7", 1).allowed
+    denied = limiter.hit("write:203.0.113.7", 1)
     assert denied.allowed is False
     assert denied.retry_after == 60
 
     now[0] += 61
-    assert limiter.hit("api:203.0.113.7", 1).allowed
+    assert limiter.hit("write:203.0.113.7", 1).allowed

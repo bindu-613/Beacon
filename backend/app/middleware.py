@@ -66,19 +66,23 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
 
 
 class RateLimitMiddleware(BaseHTTPMiddleware):
-    """Per-client-IP request budgets, so one client cannot dominate the demo.
+    """Per-client-IP budgets for writes, so one client cannot dominate the demo.
 
-    Two buckets: a general ceiling for the API and a tighter one for insight
-    generation, which holds a request open longest. ``/health`` is exempt so a
-    container healthcheck can never lock itself out.
+    Two buckets: insight generation (the slowest request) and every other write.
+    Reads and ``/health`` are unlimited, so the UI stays usable and a container
+    healthcheck can never lock itself out. A bucket whose limit is ``0`` is off.
+
+    The counters live in this process, so each worker keeps its own; running
+    several workers needs a shared store (Redis) or a gateway-level limiter.
     """
+
+    _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
     def __init__(self, app, settings: Settings) -> None:
         super().__init__(app)
-        self._enabled = settings.rate_limit_enabled
-        self._general_limit = settings.rate_limit_requests
         self._insight_limit = settings.rate_limit_insight_requests
-        self._trust_forwarded_for = settings.rate_limit_trust_forwarded_for
+        self._write_limit = settings.rate_limit_write_requests
+        self._trusted_proxy = settings.trusted_proxy
         self._insight_path = re.compile(
             rf"^{re.escape(settings.api_prefix)}/incidents/[^/]+/insights/?$"
         )
@@ -87,14 +91,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         )
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
-        if not self._enabled or request.url.path == "/health":
+        bucket, limit = self._bucket(request)
+        if limit <= 0:
             return await call_next(request)
 
-        bucket, limit = (
-            ("insight", self._insight_limit)
-            if self._is_insight_generation(request)
-            else ("api", self._general_limit)
-        )
         client = self._client_ip(request)
         decision = self.limiter.hit(f"{bucket}:{client}", limit)
 
@@ -114,8 +114,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return JSONResponse(
                 status_code=429,
                 content=error_body(
-                    "Too many requests. This demo limits how often one client can call the "
-                    f"API; try again in {decision.retry_after} seconds.",
+                    "Too many requests. This demo limits how often one client can write; "
+                    f"try again in {decision.retry_after} seconds.",
                     "rate_limited",
                 ),
                 headers={"Retry-After": str(decision.retry_after)},
@@ -123,16 +123,18 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
         return await call_next(request)
 
-    def _is_insight_generation(self, request: Request) -> bool:
-        return request.method == "POST" and bool(
-            self._insight_path.match(request.url.path)
-        )
+    def _bucket(self, request: Request) -> tuple[str, int]:
+        if request.method == "POST" and self._insight_path.match(request.url.path):
+            return "insight", self._insight_limit
+        if request.method in self._WRITE_METHODS:
+            return "write", self._write_limit
+        return "read", 0
 
     def _client_ip(self, request: Request) -> str:
-        if self._trust_forwarded_for:
+        if self._trusted_proxy:
             forwarded = request.headers.get("x-forwarded-for")
             if forwarded:
-                # The last hop is the address our nginx saw; earlier entries can
+                # The last hop is the address our proxy saw; earlier entries can
                 # be supplied by the client, so they must not pick the bucket.
                 return forwarded.split(",")[-1].strip() or "unknown"
         return request.client.host if request.client else "unknown"
