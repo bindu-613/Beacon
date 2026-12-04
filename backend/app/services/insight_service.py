@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 
 from app.ai.base import LLMError, LLMProvider
 from app.ai.client import complete_with_retry
-from app.ai.prompts import PromptContext, build_prompt, truncate
+from app.ai.prompts import TRUNCATION_MARKER, PromptContext, build_prompt, truncate
 from app.core.config import Settings, get_settings
 from app.core.errors import AppError
 from app.core.timeutils import to_utc, utcnow
@@ -92,22 +92,35 @@ def parse_payload(kind: InsightKind, text: str) -> dict[str, Any]:
 
 
 def _incident_notes(db: Session, incident: Incident, settings: Settings) -> tuple[list[str], bool]:
-    """Newest notes first, each truncated, within a combined character budget."""
+    """Newest notes first, each truncated, within a combined character budget.
+
+    The whole rendered line counts against the budget, prefix included, and a
+    note that exactly fills the remaining budget is kept: only a note that does
+    not fit is shortened, and only when there is room for the truncation marker.
+    """
     notes = sorted(incident.notes, key=lambda note: note.created_at)[-settings.llm_max_notes :]
     truncated = len(incident.notes) > len(notes)
 
     rendered: list[str] = []
     budget = settings.llm_max_context_chars
     for note in notes:
-        body = truncate(note.body, settings.llm_max_note_chars)
-        if len(body) > budget:
-            body = truncate(body, max(budget, 80))
-            truncated = True
-        budget -= len(body)
-        if budget <= 0:
+        prefix = f"[{note.created_at.isoformat()}] {note.author} ({note.note_type}): "
+        available = budget - len(prefix)
+        if available <= 0:
             truncated = True
             break
-        rendered.append(f"[{note.created_at.isoformat()}] {note.author} ({note.note_type}): {body}")
+
+        body = truncate(note.body, settings.llm_max_note_chars)
+        if len(body) > available:
+            if available <= len(TRUNCATION_MARKER):
+                truncated = True
+                break
+            body = truncate(note.body, available)
+            truncated = True
+
+        line = f"{prefix}{body}"
+        budget -= len(line)
+        rendered.append(line)
 
     return rendered, truncated
 
