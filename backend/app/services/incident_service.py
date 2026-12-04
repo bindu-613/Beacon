@@ -5,7 +5,7 @@ from typing import Literal
 from uuid import UUID
 
 from sqlalchemy import func, or_, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.core.errors import AppError
 from app.core.timeutils import to_utc, utcnow
@@ -32,8 +32,16 @@ _SORT_COLUMNS = {
 }
 
 
-def get_incident(db: Session, incident_id: UUID) -> Incident:
-    incident = db.get(Incident, incident_id)
+def get_incident(db: Session, incident_id: UUID, *, with_notes: bool = False) -> Incident:
+    """Load one incident, fetching notes only when the caller needs them."""
+    if with_notes:
+        incident = db.scalar(
+            select(Incident)
+            .where(Incident.id == incident_id)
+            .options(selectinload(Incident.notes))
+        )
+    else:
+        incident = db.get(Incident, incident_id)
     if incident is None:
         raise AppError(404, f"Incident {incident_id} not found", code="incident_not_found")
     return incident
