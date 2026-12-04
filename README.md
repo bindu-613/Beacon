@@ -229,7 +229,7 @@ to drop the database volume as well.
 ## Testing
 
 ```bash
-cd backend && .venv/Scripts/python.exe -m pytest        # 72 tests, includes the offline guard
+cd backend && .venv/Scripts/python.exe -m pytest        # 112 tests, includes the offline guard
 cd backend && .venv/Scripts/python.exe -m ruff check .
 cd frontend && bun run test                             # vitest + Testing Library
 cd frontend && bun run typecheck && bun run build
@@ -244,25 +244,38 @@ created per test.
 
 CI (`.github/workflows/ci.yml`) runs the same commands on every push to `main`
 and on pull requests: ruff + pytest with `LLM_PROVIDER=mock`, then the frontend
-typecheck, tests and production build, then a job that validates
-`docker-compose.yml` and builds both images.
+typecheck, tests and production build. A migrations job upgrades a fresh
+Postgres service container and runs `alembic check`, so a model change without a
+migration fails the build (the SQLite version of that check is in the backend
+suite). A final job validates `docker-compose.yml` and builds both images.
 
 ## Design decisions
 
 - **One current insight per kind.** A unique constraint on
   `(incident_id, kind)` plus an upsert in the service means "the summary" is a
   single row that gets replaced, not an ever-growing history. The API answers
-  201 when it creates and 200 when it replaces.
+  201 when it creates and 200 when it replaces. A `pending` row older than
+  `LLM_TIMEOUT_SECONDS x (LLM_MAX_RETRIES + 1) + 30s` is treated as abandoned
+  and taken over, and a lost first-insert race (`IntegrityError` on the unique
+  constraint) is reconciled by reloading the row the winning request committed.
 - **Insights are rows, not a response.** Storing them makes the panel
   reproducible, inspectable and deletable, and keeps the UI honest about what
   the model saw at that moment.
 - **Validate model output like any other input.** Provider replies go through
   Pydantic before they touch the database; invalid output is a 502 with a
   request ID, never malformed JSON on the page.
+- **Validate before the database rejects it.** A PATCH checks the timeline in
+  the service (`started_at` never after `resolved_at`, and at most five minutes
+  ahead of now for clock skew) and answers 422 with a stable code; any
+  `IntegrityError` that still escapes a write is logged and returned as a 409
+  conflict body rather than a 500.
 - **Prompt grounding over clever prompting.** The prompt carries the incident
   fields plus a bounded, truncated window of notes, and instructs the model not
-  to claim mitigation without evidence. The mock reads that same rendered
-  prompt, so the demo exercises the real plumbing rather than a shortcut.
+  to claim mitigation without evidence. The budget charges the whole rendered
+  note line (timestamp and author included), keeps a note that exactly fits, and
+  only marks `notes_truncated` when something was really dropped. The mock reads
+  that same rendered prompt, so the demo exercises the real plumbing rather than
+  a shortcut.
 - **Timeout plus one retry.** A single `LLM_TIMEOUT_SECONDS` bound and
   `LLM_MAX_RETRIES=1` keep a slow provider from holding a request open; each
   call logs exactly one line so latency and token usage are visible.
@@ -282,7 +295,30 @@ typecheck, tests and production build, then a job that validates
   and every refusal is `429` with `Retry-After` and a structured log line.
 - **Boring infrastructure.** SQLite for local runs, Postgres only via a driver
   extra; the same image runs both. Healthchecks at every layer make
-  `docker compose up` deterministic instead of "wait and retry".
+  `docker compose up` deterministic instead of "wait and retry". The detail
+  endpoint eager-loads notes only for `?include=notes`, so the common read stays
+  a single statement.
+
+## Limitations
+
+- **Rate limits are per process and in memory.** Each worker, and each
+  container, keeps its own counters, so several of them multiply the effective
+  budget; a real deployment needs Redis or a limiter at the API gateway. The
+  counters reset on restart, and `TRUSTED_PROXY` must stay off unless a proxy in
+  front overwrites `X-Forwarded-For`.
+- **Generation is synchronous.** A request holds its connection until the
+  provider answers, and a worker that dies mid-call leaves a `pending` row until
+  the stale threshold lets the next request take it over.
+- **SQLite is still the default locally.** CI runs migrations and the drift
+  check on Postgres, but local SQLite enforces fewer constraints and does not
+  match Postgres planner behaviour.
+- **The demo only ever runs the mock provider.** Output is grounded in the
+  recorded fields and always labelled; it is not a model's analysis, and no LLM
+  key is read by the deployed stack.
+- **No auth or tenancy.** `author` is free text and every client can see and
+  write every incident, which is deliberate for a public demo.
+- **One fixed limit window.** A 60 second sliding window with separate insight
+  and write budgets; no burst allowance and no per-route tuning beyond that.
 
 ## Future work
 
