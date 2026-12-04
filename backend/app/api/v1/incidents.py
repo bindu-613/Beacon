@@ -18,6 +18,7 @@ from app.schemas.incident import (
     IncidentStats,
     IncidentUpdate,
 )
+from app.schemas.incident_note import NoteRead
 from app.services import incident_service
 
 router = APIRouter(prefix="/incidents", tags=["incidents"])
@@ -90,10 +91,13 @@ def get_incident(
     ),
     db: Session = Depends(get_db),
 ) -> IncidentDetail:
-    incident = incident_service.get_incident(db, incident_id)
-    detail = IncidentDetail.model_validate(incident)
-    if include != "notes":
-        detail.notes = []
+    wants_notes = include == "notes"
+    incident = incident_service.get_incident(db, incident_id, with_notes=wants_notes)
+    # Build from IncidentRead so the notes collection is never touched unless it
+    # was eagerly loaded (touching it would trigger the lazy load we just avoided).
+    detail = IncidentDetail(**IncidentRead.model_validate(incident).model_dump())
+    if wants_notes:
+        detail.notes = [NoteRead.model_validate(note) for note in incident.notes]
     return detail
 
 
