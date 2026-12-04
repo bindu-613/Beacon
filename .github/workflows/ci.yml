@@ -70,6 +70,43 @@ jobs:
       - name: Build
         run: bun run build
 
+  migrations:
+    name: Migrations — upgrade + drift check (Postgres)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: incident_tracker
+          POSTGRES_USER: incident
+          POSTGRES_PASSWORD: incident
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U incident -d incident_tracker"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+    env:
+      DATABASE_URL: postgresql+psycopg://incident:incident@127.0.0.1:5432/incident_tracker
+      LLM_PROVIDER: mock
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - name: Install
+        run: pip install -e ".[dev,postgres]"
+      - name: Upgrade a fresh database
+        run: alembic upgrade head
+      - name: Fail on model/migration drift
+        run: alembic check
+
   docker:
     name: Docker — images build
     runs-on: ubuntu-latest
