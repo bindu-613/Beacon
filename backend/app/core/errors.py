@@ -5,6 +5,7 @@ import logging
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import IntegrityError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.core.context import request_id_ctx
@@ -52,6 +53,13 @@ def _validation_errors(exc: RequestValidationError) -> list[dict[str, object]]:
     ]
 
 
+def _constraint_name(exc: IntegrityError) -> str | None:
+    """Best-effort constraint name for the log line (never the values)."""
+    original = getattr(exc, "orig", None)
+    name = getattr(original, "diag", None)
+    return getattr(name, "constraint_name", None) if name is not None else None
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     @app.exception_handler(StarletteHTTPException)
     async def handle_http_exception(
@@ -71,6 +79,28 @@ def register_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=422,
             content=error_body(_validation_errors(exc), "validation_error"),
+        )
+
+    @app.exception_handler(IntegrityError)
+    async def handle_integrity_error(
+        request: Request, exc: IntegrityError
+    ) -> JSONResponse:
+        """A constraint violation is a client conflict, never a 500."""
+        logger.warning(
+            "write rejected by a database constraint",
+            extra={
+                "event": "integrity_error",
+                "method": request.method,
+                "path": request.url.path,
+                "constraint": _constraint_name(exc),
+            },
+        )
+        return JSONResponse(
+            status_code=409,
+            content=error_body(
+                "The request conflicts with an existing record or a database constraint",
+                "conflict",
+            ),
         )
 
     @app.exception_handler(Exception)
