@@ -30,6 +30,12 @@ services:
       # deployed demo cannot call a real model or incur provider usage.
       LLM_PROVIDER: mock
       LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-20}
+      # Per-client-IP budgets: a general ceiling, plus a tighter one for the
+      # slowest endpoint, so one client cannot dominate the demo server.
+      RATE_LIMIT_ENABLED: "true"
+      RATE_LIMIT_WINDOW_SECONDS: ${RATE_LIMIT_WINDOW_SECONDS:-60}
+      RATE_LIMIT_REQUESTS: ${RATE_LIMIT_REQUESTS:-120}
+      RATE_LIMIT_INSIGHT_REQUESTS: ${RATE_LIMIT_INSIGHT_REQUESTS:-5}
     depends_on:
       db:
         condition: service_healthy

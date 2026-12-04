@@ -33,7 +33,7 @@ class AppError(StarletteHTTPException):
         self.code = code or _DEFAULT_CODES.get(status_code, "error")
 
 
-def _error_body(detail: object, code: str) -> dict[str, object]:
+def error_body(detail: object, code: str) -> dict[str, object]:
     return {
         "detail": detail,
         "code": code,
@@ -60,7 +60,7 @@ def register_exception_handlers(app: FastAPI) -> None:
         code = getattr(exc, "code", None) or _DEFAULT_CODES.get(exc.status_code, "error")
         return JSONResponse(
             status_code=exc.status_code,
-            content=_error_body(exc.detail, code),
+            content=error_body(exc.detail, code),
             headers=getattr(exc, "headers", None),
         )
 
@@ -70,7 +70,7 @@ def register_exception_handlers(app: FastAPI) -> None:
     ) -> JSONResponse:
         return JSONResponse(
             status_code=422,
-            content=_error_body(_validation_errors(exc), "validation_error"),
+            content=error_body(_validation_errors(exc), "validation_error"),
         )
 
     @app.exception_handler(Exception)
@@ -85,5 +85,5 @@ def register_exception_handlers(app: FastAPI) -> None:
         )
         return JSONResponse(
             status_code=500,
-            content=_error_body("Internal server error", "internal_error"),
+            content=error_body("Internal server error", "internal_error"),
         )

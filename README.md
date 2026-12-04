@@ -47,6 +47,10 @@ when it came from the mock.
 **Operational niceties**
 - `/health` reports API, database and AI mode (`demo` vs `live`), used by the
   container healthchecks and by the frontend to decide whether to show the badge.
+- Per-client-IP rate limits keep the public demo responsive for everyone: a
+  general budget for the API plus a tighter one for insight generation, with a
+  `429`, a `Retry-After` header and a logged `rate_limited` event. `/health` is
+  exempt so a healthcheck can never lock itself out.
 - JSON logs, one line per request with a request ID that is echoed back in the
   `X-Request-ID` header and included in error bodies.
 
@@ -268,6 +272,12 @@ typecheck, tests and production build, then a job that validates
 - **Structured logging with request IDs.** Middleware assigns or propagates
   `X-Request-ID`, logs one JSON line per request, and echoes the ID in error
   bodies — enough to follow a failure without a logging stack.
+- **Rate limits sized for one server.** The public demo is a single API
+  container, so the budgets are an in-memory sliding window keyed by client IP
+  (read from `X-Forwarded-For`, since nginx is the TCP peer), not a distributed
+  quota. They exist to stop one client from saturating the server: insight
+  generation gets a much smaller allowance than reads, and every refusal returns
+  `429` with `Retry-After` and a structured log line.
 - **Boring infrastructure.** SQLite for local runs, Postgres only via a driver
   extra; the same image runs both. Healthchecks at every layer make
   `docker compose up` deterministic instead of "wait and retry".
