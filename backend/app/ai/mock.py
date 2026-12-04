@@ -20,7 +20,19 @@ DEMO_LABEL = "Demo mode: sample AI output"
 
 _RESOLVED_STATUSES = {"mitigated", "resolved", "closed"}
 _RESOLVED_IN_NOTE = re.compile(r"\b(mitigated|resolved|closed)\b", re.IGNORECASE)
-_ERROR_CODE = re.compile(r"\b([45]\d{2})\b")
+#: Words that turn a resolution word into its opposite ("not resolved yet").
+_NEGATION = re.compile(
+    r"\b(?:not|never|no longer|isn'?t|wasn'?t|aren'?t|hasn'?t|has not|have not)\b",
+    re.IGNORECASE,
+)
+#: A number is only an HTTP code when a status word sits next to it.
+_CONTEXT_WORDS = r"(?:http|https|status|error|errors|response|responses|return|returns|returned)"
+_CODE_AFTER_CONTEXT = re.compile(
+    rf"\b{_CONTEXT_WORDS}\b[^.;\n]{{0,40}}?\b([45]\d{{2}})\b", re.IGNORECASE
+)
+_CODE_BEFORE_CONTEXT = re.compile(
+    rf"\b([45]\d{{2}})\b[^.;\n]{{0,20}}?\b{_CONTEXT_WORDS}\b", re.IGNORECASE
+)
 _MEMORY_LIMIT = re.compile(r"\b\d+(?:\.\d+)?\s?(?:Mi|Gi|MB|GB)\b")
 _NOTE_LINE = re.compile(
     r"^\[[^\]]*\]\s+(?P<author>[^()]+?)\s+\((?P<kind>[a-z_]+)\):\s*(?P<body>.+)$"
@@ -105,11 +117,27 @@ def _status_label(facts: PromptFacts) -> str:
     return (facts.status or "unknown").replace("_", " ")
 
 
+def _error_codes(text: str) -> list[str]:
+    """HTTP-looking codes only: 400-599 with a status word nearby."""
+    found = [*_CODE_AFTER_CONTEXT.findall(text), *_CODE_BEFORE_CONTEXT.findall(text)]
+    return _unique(found)
+
+
+def _reports_resolution(body: str) -> bool:
+    """True only when a resolution word is not negated ("not resolved" is not)."""
+    for match in _RESOLVED_IN_NOTE.finditer(body):
+        # Look just before the word: "not resolved", "hasn't been resolved".
+        prefix = body[max(0, match.start() - 24) : match.start()]
+        if not _NEGATION.search(prefix):
+            return True
+    return False
+
+
 def _status_sentence(facts: PromptFacts) -> str:
     status = _status_label(facts)
     if facts.status in _RESOLVED_STATUSES:
         return f"Status is {status}."
-    if any(_RESOLVED_IN_NOTE.search(note.body) for note in facts.notes):
+    if any(_reports_resolution(note.body) for note in facts.notes):
         return f"Status is {status}, and a note reports the incident was mitigated or resolved."
     return f"Status is {status}, so the incident is still ongoing and impact may be active."
 
@@ -119,7 +147,7 @@ def _notes_to_quote(facts: PromptFacts) -> list[NoteRead]:
     flagged = [
         note
         for note in facts.notes
-        if _ERROR_CODE.search(note.body) or _MEMORY_LIMIT.search(note.body)
+        if _error_codes(note.body) or _MEMORY_LIMIT.search(note.body)
     ]
     chosen = flagged[:2]
     if facts.notes and facts.notes[-1] not in chosen and len(chosen) < 2:
@@ -130,7 +158,7 @@ def _notes_to_quote(facts: PromptFacts) -> list[NoteRead]:
 def _evidence_sentences(facts: PromptFacts) -> list[str]:
     """Concrete findings quoted from the description and notes."""
     findings: list[str] = []
-    codes = _unique(_ERROR_CODE.findall(facts.text))
+    codes = _error_codes(facts.text)
     limits = _unique(_MEMORY_LIMIT.findall(facts.text))
     if codes:
         findings.append("HTTP error codes " + ", ".join(codes))
@@ -158,7 +186,7 @@ def summary_payload(prompt: str) -> dict[str, Any]:
     sentences.append(_status_sentence(facts))
 
     key_points = [f"Component: {component}"]
-    codes = _unique(_ERROR_CODE.findall(facts.text))
+    codes = _error_codes(facts.text)
     limits = _unique(_MEMORY_LIMIT.findall(facts.text))
     if codes:
         key_points.append("Error codes in the data: " + ", ".join(codes))
@@ -176,7 +204,7 @@ def root_cause_payload(prompt: str) -> dict[str, Any]:
     facts = read_prompt(prompt)
     component = facts.service or "the affected component"
     latest = facts.notes[-1] if facts.notes else None
-    codes = _unique(_ERROR_CODE.findall(facts.text))
+    codes = _error_codes(facts.text)
     limits = _unique(_MEMORY_LIMIT.findall(facts.text))
 
     if latest is not None:
