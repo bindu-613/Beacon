@@ -11,3 +11,9 @@ build/
 # Frontend (phase 2)
 node_modules/
 dist/
+
+# Production deployment: created on the server from .env.prod.example
+.env.prod
+.env.production
+*.pem
+backups/
