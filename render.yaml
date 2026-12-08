@@ -1,0 +1,52 @@
+# Render Blueprint for Beacon's free two-service deployment.
+#
+# Deploy the API first, copy its public URL, then set BACKEND_URL and
+# BACKEND_HOST on the web service and BACKEND_URL's host on CORS_ORIGINS of the
+# API. See docs/deploy-render.md for the exact click order.
+services:
+  - type: web
+    name: beacon-api
+    runtime: docker
+    plan: free
+    branch: main
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: ./backend
+    healthCheckPath: /health
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: DATABASE_URL
+        value: sqlite:////tmp/beacon.db
+      - key: LLM_PROVIDER
+        value: mock
+      - key: CORS_ORIGINS
+        # Replace with the web service's public URL, e.g. https://beacon-web.onrender.com
+        sync: false
+      - key: TRUSTED_PROXY
+        value: "true"
+      - key: SEED_ON_START
+        value: "true"
+      - key: RATE_LIMIT_WINDOW_SECONDS
+        value: "60"
+      - key: RATE_LIMIT_WRITE_REQUESTS
+        value: "60"
+      - key: RATE_LIMIT_INSIGHT_REQUESTS
+        value: "10"
+      - key: LOG_LEVEL
+        value: INFO
+
+  - type: web
+    name: beacon-web
+    runtime: docker
+    plan: free
+    branch: main
+    dockerfilePath: ./frontend/Dockerfile
+    dockerContext: ./frontend
+    envVars:
+      # Render injects PORT (10000) automatically; the image defaults to 8080.
+      - key: BACKEND_URL
+        # The API's public URL, e.g. https://beacon-api.onrender.com (no trailing slash)
+        sync: false
+      - key: BACKEND_HOST
+        # The API host only, e.g. beacon-api.onrender.com
+        sync: false

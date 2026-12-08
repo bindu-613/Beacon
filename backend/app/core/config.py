@@ -77,6 +77,11 @@ class Settings(BaseSettings):
         if self.environment.strip().lower() not in {"production", "prod"}:
             return self
 
+        # Render (and other free tiers) run on SQLite, which has no password to
+        # guard. The weak-password check only applies to network databases.
+        if not self.database_url.strip().lower().startswith(("postgresql", "postgres")):
+            return self
+
         try:
             password = make_url(self.database_url).password
         except ArgumentError as exc:

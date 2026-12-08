@@ -11,6 +11,19 @@ _engine: Engine | None = None
 _session_factory: sessionmaker[Session] | None = None
 
 
+def reset_db_state() -> None:
+    """Dispose of the cached engine/factory.
+
+    Used by tests that switch ``DATABASE_URL`` at runtime. Production code never
+    needs this: the engine is built once per process.
+    """
+    global _engine, _session_factory
+    if _engine is not None:
+        _engine.dispose()
+    _engine = None
+    _session_factory = None
+
+
 def _connect_args(url: str) -> dict[str, object]:
     if url.startswith("sqlite"):
         return {"check_same_thread": False}

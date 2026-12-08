@@ -20,6 +20,23 @@ around: the deployment runs the mock provider and holds no API key.
 A two-minute interview walkthrough lives in
 [`docs/demo-script.md`](docs/demo-script.md).
 
+## Live demo (free tier on Render)
+
+**TODO: add the free-tier public URL here** once you have worked through
+[`docs/deploy-render.md`](docs/deploy-render.md) — for example
+`https://beacon-web-xxxx.onrender.com`. The first load can take about a minute
+because the service runs on Render's free tier and may be waking from sleep.
+
+## Architecture (free-tier deployment)
+
+```mermaid
+flowchart LR
+    B["Browser<br/>React SPA"] -->|HTTPS| W["web service<br/>nginx, non-root uid 101<br/>static build + /api proxy"]
+    W -->|"/api/v1, /health over HTTPS"| A["api service<br/>FastAPI + uvicorn<br/>alembic upgrade head on start"]
+    A -->|SQLAlchemy| D[("SQLite<br/>/tmp/beacon.db<br/>seeded on start if empty")]
+    A -->|LLM_PROVIDER=mock<br/>no key, no network| M["mock provider<br/>in process"]
+```
+
 ## Overview
 
 Beacon is the responder's view of an incident: what is broken, how bad it is,

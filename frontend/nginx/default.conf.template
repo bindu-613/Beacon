@@ -1,6 +1,6 @@
 server {
-    # Unprivileged nginx: uid 101 cannot bind a port below 1024.
-    listen 8080;
+    # Port comes from the environment (Render sets PORT; local defaults to 8080).
+    listen ${PORT};
     server_name _;
 
     root /usr/share/nginx/html;
@@ -10,27 +10,32 @@ server {
     gzip_min_length 1024;
     gzip_types text/css application/javascript application/json image/svg+xml;
 
-    # API and its liveness probe; the browser talks to this origin, so no CORS.
-    # BACKEND_URL is substituted by the nginx image's envsubst step at start-up.
+    # API and its liveness probe. The browser talks to this origin, so no CORS.
+    # BACKEND_URL / BACKEND_HOST are substituted by the nginx image's envsubst
+    # step at start-up; $host and friends are left untouched.
     location /api/ {
         proxy_pass ${BACKEND_URL};
         proxy_http_version 1.1;
-        proxy_set_header Host $host;
+        proxy_ssl_server_name on;
+        proxy_set_header Host ${BACKEND_HOST};
         proxy_set_header X-Real-IP $remote_addr;
-        # Overwrite rather than append: the API rate-limits on the address
-        # nginx actually saw, so a client cannot choose its own budget by
-        # sending an X-Forwarded-For header.
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Forwarded-Proto $scheme;
         proxy_set_header X-Request-ID $http_x_request_id;
-        proxy_read_timeout 60s;
+        proxy_connect_timeout 90s;
+        proxy_send_timeout 90s;
+        proxy_read_timeout 90s;
     }
 
     location = /health {
         proxy_pass ${BACKEND_URL}/health;
-        proxy_set_header Host $host;
+        proxy_http_version 1.1;
+        proxy_ssl_server_name on;
+        proxy_set_header Host ${BACKEND_HOST};
         proxy_set_header X-Forwarded-For $remote_addr;
         proxy_set_header X-Request-ID $http_x_request_id;
+        proxy_connect_timeout 90s;
+        proxy_read_timeout 90s;
     }
 
     # Hashed asset filenames can be cached forever.

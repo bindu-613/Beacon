@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 
 import { useIncident, useUpdateIncident } from '../api/hooks';
@@ -14,9 +14,24 @@ export default function IncidentDetailPage() {
   const incidentQuery = useIncident(incidentId);
   const updateIncident = useUpdateIncident(incidentId ?? '');
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [slowLoad, setSlowLoad] = useState(false);
+  useEffect(() => {
+    if (!incidentQuery.isLoading) {
+      setSlowLoad(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSlowLoad(true), 4000);
+    return () => window.clearTimeout(timer);
+  }, [incidentQuery.isLoading]);
 
   if (incidentQuery.isLoading) {
-    return <p className="muted">Loading incident…</p>;
+    return slowLoad ? (
+      <p className="muted">
+        The demo server is waking up, this can take up to a minute.
+      </p>
+    ) : (
+      <p className="muted">Loading incident…</p>
+    );
   }
 
   if (incidentQuery.isError || !incidentQuery.data) {

@@ -22,6 +22,9 @@ export default function IncidentListPage() {
   const offset = Number(params.get('offset') ?? '0') || 0;
 
   const [search, setSearch] = useState(q);
+  // Render's free tier can take ~30-60s to wake; surface that after a short delay
+  // instead of a bare spinner so the user knows the demo is loading, not broken.
+  const [slowLoad, setSlowLoad] = useState(false);
   useEffect(() => setSearch(q), [q]);
 
   useEffect(() => {
@@ -52,6 +55,14 @@ export default function IncidentListPage() {
   };
 
   const incidentsQuery = useIncidents(filters);
+  useEffect(() => {
+    if (!incidentsQuery.isLoading) {
+      setSlowLoad(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSlowLoad(true), 4000);
+    return () => window.clearTimeout(timer);
+  }, [incidentsQuery.isLoading]);
   const statsQuery = useStats();
   const stats = statsQuery.data;
 
@@ -156,7 +167,13 @@ export default function IncidentListPage() {
 
       <section className="card table-card">
         {incidentsQuery.isLoading ? (
-          <p className="muted pad">Loading incidents…</p>
+          slowLoad ? (
+            <p className="muted pad">
+              The demo server is waking up, this can take up to a minute.
+            </p>
+          ) : (
+            <p className="muted pad">Loading incidents…</p>
+          )
         ) : incidentsQuery.data && incidentsQuery.data.items.length > 0 ? (
           <>
             <table className="incident-table">
