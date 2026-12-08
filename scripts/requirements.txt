@@ -1,0 +1,4 @@
+# Documentation tooling only: scripts/record_demo.py.
+# The backend image and the app's runtime dependencies do not include these.
+playwright>=1.47
+pillow>=10.4
