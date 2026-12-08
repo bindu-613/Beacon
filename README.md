@@ -236,6 +236,6 @@ render.yaml         the two free Docker services
 
 ## Author
 
-Bindu Madhavi Pandi — [GitHub](https://github.com/bindu-613) · [LinkedIn](https://www.linkedin.com/in/your-handle)
+Bindu Madhavi Pandi — [GitHub](https://github.com/bindu-613) · [LinkedIn](www.linkedin.com/in/bindu-madhavi-pandi-0552b324a)
 
 No license has been added to this repository yet.
