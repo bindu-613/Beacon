@@ -218,5 +218,4 @@ workflow but **has not been run on a Jenkins server**.
 
 ## Known gaps
 
-- Python has no static type checker configured; `ruff` covers lint only.
 - The e2e suite runs on Chromium only.

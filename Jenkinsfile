@@ -35,7 +35,7 @@ pipeline {
         stage('Lint') {
             steps {
                 sh '''
-                    cd backend && .venv/bin/ruff check .
+                    cd backend && .venv/bin/ruff check . && .venv/bin/mypy
                     cd ../frontend && npx bun@${BUN_VERSION} run typecheck
                     cd ../e2e && npm run typecheck
                 '''

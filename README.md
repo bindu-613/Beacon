@@ -158,6 +158,7 @@ cd backend
 cd backend
 .venv/Scripts/python.exe -m pytest        # 140 tests (add --cov for coverage)
 .venv/Scripts/python.exe -m ruff check .
+.venv/Scripts/python.exe -m mypy          # type-check app/ (config in pyproject.toml)
 
 cd ../frontend
 bun run test                              # 8 tests (bun run coverage for coverage)
