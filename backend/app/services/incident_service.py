@@ -4,7 +4,7 @@ from datetime import datetime, timedelta
 from typing import Literal, TypedDict
 from uuid import UUID
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import Select, func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.core.errors import AppError
@@ -52,7 +52,7 @@ def _escape_like(value: str) -> str:
 
 
 def _apply_filters(
-    stmt,
+    stmt: Select[tuple[Incident]],
     *,
     status: IncidentStatus | None,
     severity: Severity | None,
@@ -61,7 +61,7 @@ def _apply_filters(
     q: str | None,
     created_from: datetime | None,
     created_to: datetime | None,
-):
+) -> Select[tuple[Incident]]:
     if status is not None:
         stmt = stmt.where(Incident.status == status.value)
     if severity is not None:

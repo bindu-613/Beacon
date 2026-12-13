@@ -70,8 +70,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     #: instead of presenting canned text as an analysis.
     ai_mode = "demo" if settings.llm_provider.strip().lower() == "mock" else "live"
 
-    @app.get("/health", tags=["system"], summary="Liveness plus database probe")
-    def health(db: Session = Depends(get_db)):
+    # response_model=None: the annotation documents both outcomes without
+    # FastAPI building a response model from it (same OpenAPI as before).
+    @app.get(
+        "/health",
+        tags=["system"],
+        summary="Liveness plus database probe",
+        response_model=None,
+    )
+    def health(db: Session = Depends(get_db)) -> dict[str, object] | JSONResponse:
         try:
             db.execute(text("SELECT 1"))
         except SQLAlchemyError:

@@ -10,7 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
-from app.ai.base import LLMError, LLMProvider
+from app.ai.base import LLMError, LLMProvider, LLMResponse
 from app.ai.client import complete_with_retry
 from app.ai.prompts import TRUNCATION_MARKER, PromptContext, build_prompt, truncate
 from app.core.config import Settings, get_settings
@@ -282,7 +282,7 @@ def generate_insight(
 
     parsed: dict[str, Any] = {}
 
-    def _validate(reply) -> None:
+    def _validate(reply: LLMResponse) -> None:
         parsed.clear()
         parsed.update(parse_payload(kind, reply.text))
 

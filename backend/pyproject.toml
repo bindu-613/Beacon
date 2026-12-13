@@ -68,11 +68,9 @@ skip_covered = true
 python_version = "3.12"
 files = ["app"]
 plugins = ["pydantic.mypy"]
-check_untyped_defs = true
-warn_unused_ignores = true
-warn_redundant_casts = true
-warn_unused_configs = true
-no_implicit_optional = true
+# Strict across app/: it started lenient (check_untyped_defs, warn_unused_ignores)
+# and the strict run on top of that needed only annotations, no ignores.
+strict = true
 # SQLAlchemy 2.0 models use Mapped[...] annotations, which mypy reads natively;
 # the deprecated sqlalchemy.ext.mypy plugin is not needed.
 

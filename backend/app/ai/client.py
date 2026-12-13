@@ -4,7 +4,7 @@ import json
 import logging
 import time
 from collections.abc import Callable, Mapping
-from typing import TypeVar
+from typing import Any, TypeVar
 
 import httpx
 
@@ -54,7 +54,7 @@ class _HTTPProvider:
     def _endpoint(self) -> str:
         raise NotImplementedError
 
-    def _parse(self, data: dict) -> LLMResponse:
+    def _parse(self, data: dict[str, Any]) -> LLMResponse:
         raise NotImplementedError
 
     def complete(self, *, system: str, prompt: str, max_tokens: int) -> LLMResponse:
@@ -112,7 +112,7 @@ class AnthropicProvider(_HTTPProvider):
             "messages": [{"role": "user", "content": prompt}],
         }
 
-    def _parse(self, data: dict) -> LLMResponse:
+    def _parse(self, data: dict[str, Any]) -> LLMResponse:
         blocks = data.get("content") or []
         text = "".join(
             block.get("text", "")
@@ -151,7 +151,7 @@ class OpenAIProvider(_HTTPProvider):
             ],
         }
 
-    def _parse(self, data: dict) -> LLMResponse:
+    def _parse(self, data: dict[str, Any]) -> LLMResponse:
         choices = data.get("choices") or []
         message = choices[0].get("message") or {}
         usage = data.get("usage") or {}
@@ -173,7 +173,8 @@ class BedrockProvider:
         self._region = region
         self._timeout = timeout
 
-    def _client(self):
+    # boto3 ships no type hints (see the mypy override), so its client is Any.
+    def _client(self) -> Any:
         try:
             import boto3
         except ImportError as exc:  # pragma: no cover - depends on optional extra
@@ -211,7 +212,7 @@ class BedrockProvider:
         )
 
 
-def _botocore_config(timeout: float):
+def _botocore_config(timeout: float) -> Any:
     from botocore.config import Config
 
     return Config(connect_timeout=timeout, read_timeout=timeout, retries={"max_attempts": 1})

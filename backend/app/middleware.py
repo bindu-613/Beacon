@@ -9,6 +9,7 @@ import uuid
 from starlette.middleware.base import BaseHTTPMiddleware, RequestResponseEndpoint
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
+from starlette.types import ASGIApp
 
 from app.core.config import Settings
 from app.core.context import request_id_ctx
@@ -29,7 +30,7 @@ REQUEST_ID_HEADER = "X-Request-ID"
 class RequestContextMiddleware(BaseHTTPMiddleware):
     """Assigns a request ID and emits exactly one structured log line per request."""
 
-    def __init__(self, app, header_name: str = REQUEST_ID_HEADER) -> None:
+    def __init__(self, app: ASGIApp, header_name: str = REQUEST_ID_HEADER) -> None:
         super().__init__(app)
         self.header_name = header_name
 
@@ -85,7 +86,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     _WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
-    def __init__(self, app, settings: Settings) -> None:
+    def __init__(self, app: ASGIApp, settings: Settings) -> None:
         super().__init__(app)
         self._insight_limit = settings.rate_limit_insight_requests
         self._write_limit = settings.rate_limit_write_requests
