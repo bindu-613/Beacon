@@ -49,3 +49,6 @@ ignore = ["B008", "UP042"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
+markers = [
+    "api: HTTP contract tests against a running API (tests_api/, needs the compose stack)",
+]
