@@ -24,14 +24,24 @@ services:
         sync: false
       - key: TRUSTED_PROXY
         value: "true"
+      # Which X-Forwarded-For entry is the browser, counted from the right.
+      # Unconfirmed on Render: check the rate_limit_debug lines (see
+      # docs/deploy-render.md) before changing it. RATE_LIMIT_DEBUG is set in
+      # the dashboard only, so a Blueprint sync never turns it on.
+      - key: TRUSTED_PROXY_HOPS
+        value: "0"
       - key: SEED_ON_START
         value: "true"
+      # Generous on purpose until the hop count is confirmed: if every visitor
+      # shares one budget, these limits still stop one client hammering the
+      # free instance without locking visitors out of each other's demo.
+      # Back to 60 writes / 10 insights once the proxy chain is confirmed.
       - key: RATE_LIMIT_WINDOW_SECONDS
         value: "60"
       - key: RATE_LIMIT_WRITE_REQUESTS
-        value: "60"
+        value: "600"
       - key: RATE_LIMIT_INSIGHT_REQUESTS
-        value: "10"
+        value: "120"
       - key: LOG_LEVEL
         value: INFO
 
