@@ -191,6 +191,23 @@ left retrying.
 Coverage is reported, not used as a gate. It shows untested code; it does not
 prove that the tested code is right.
 
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on every push to `main` and on pull requests:
+
+| Job | What it runs |
+|---|---|
+| `backend` | ruff, the unit suite with coverage (table in the job summary), the flaky-checker tests |
+| `frontend` | typecheck, unit tests with coverage (table in the job summary), production build |
+| `migrations` | `alembic upgrade head` on Postgres, then `alembic check` |
+| `api-contract` | Compose stack with the default rate limits, then `pytest tests_api -m api`; uploads results and API logs on failure |
+| `e2e` | Compose stack with rate limits off, then Playwright; uploads the HTML report, traces and stack logs on failure |
+| `docker` | Validates the compose file and builds both images |
+
+`Jenkinsfile` runs the same stages (install, lint, unit, API contract, e2e)
+with the same compose override, limits and artifacts. It mirrors the Actions
+workflow but **has not been run on a Jenkins server**.
+
 ## Known gaps
 
 - **Strings are not trimmed by the API.** The README promises trimmed strings,
