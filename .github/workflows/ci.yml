@@ -124,6 +124,8 @@ jobs:
         run: alembic upgrade head
       - name: Fail on model/migration drift
         run: alembic check
+      - name: Search is served by the trigram indexes
+        run: pytest -p no:cacheprovider tests/test_migrations.py -k postgres
 
   api-contract:
     name: API contract — pytest -m api over HTTP

@@ -2,9 +2,20 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
-from sqlalchemy import CheckConstraint, DateTime, Index, String, Text, Uuid
+from sqlalchemy import (
+    CheckConstraint,
+    Connection,
+    DateTime,
+    Index,
+    String,
+    Table,
+    Text,
+    Uuid,
+    event,
+    text,
+)
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.core.timeutils import utcnow
@@ -64,3 +75,27 @@ class Incident(Base):
         cascade="all, delete-orphan",
         passive_deletes=True,
     )
+
+
+#: Trigram indexes behind ``?q=`` search (``title ILIKE '%term%' OR
+#: description ILIKE '%term%'``), PostgreSQL only. A leading wildcard cannot
+#: use a btree, so without these every search scans the whole table; see
+#: docs/performance.md for the measurements. Created by migration
+#: 0002_search_trgm_indexes, and here for ``create_all`` on PostgreSQL. SQLite
+#: (Render, unit tests) has no pg_trgm and keeps scanning, which is fine at
+#: demo size. alembic/env.py leaves these out of drift checks because the
+#: models cannot declare an index for one dialect only.
+SEARCH_TRGM_INDEXES = {
+    "ix_incidents_title_trgm": "title",
+    "ix_incidents_description_trgm": "description",
+}
+
+@event.listens_for(Incident.__table__, "after_create")
+def _create_search_indexes(target: Table, connection: Connection, **_: Any) -> None:
+    if connection.dialect.name != "postgresql":
+        return
+    connection.execute(text("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
+    for name, column in SEARCH_TRGM_INDEXES.items():
+        connection.execute(
+            text(f"CREATE INDEX IF NOT EXISTS {name} ON {target.name} USING gin ({column} gin_trgm_ops)")
+        )
