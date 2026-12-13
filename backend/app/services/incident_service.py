@@ -85,6 +85,45 @@ def _apply_filters(
     return stmt
 
 
+def build_list_queries(
+    *,
+    status: IncidentStatus | None = None,
+    severity: Severity | None = None,
+    service: str | None = None,
+    assignee: str | None = None,
+    q: str | None = None,
+    created_from: datetime | None = None,
+    created_to: datetime | None = None,
+    sort: SortField = "created_at",
+    order: SortOrder = "desc",
+    limit: int = 25,
+    offset: int = 0,
+) -> tuple[Select[tuple[int]], Select[tuple[Incident]]]:
+    """The count query and the page query behind ``GET /incidents``.
+
+    Separate from :func:`list_incidents` so the performance scripts can
+    EXPLAIN exactly the SQL the API runs.
+    """
+    stmt = _apply_filters(
+        select(Incident),
+        status=status,
+        severity=severity,
+        service=service,
+        assignee=assignee,
+        q=q,
+        created_from=created_from,
+        created_to=created_to,
+    )
+    count = select(func.count()).select_from(stmt.order_by(None).subquery())
+
+    column = _SORT_COLUMNS[sort]
+    page = stmt.order_by(
+        column.asc() if order == "asc" else column.desc(),
+        Incident.id.asc(),
+    )
+    return count, page.limit(limit).offset(offset)
+
+
 def list_incidents(
     db: Session,
     *,
@@ -100,8 +139,7 @@ def list_incidents(
     limit: int = 25,
     offset: int = 0,
 ) -> tuple[list[Incident], int]:
-    stmt = _apply_filters(
-        select(Incident),
+    count, page = build_list_queries(
         status=status,
         severity=severity,
         service=service,
@@ -109,16 +147,13 @@ def list_incidents(
         q=q,
         created_from=created_from,
         created_to=created_to,
+        sort=sort,
+        order=order,
+        limit=limit,
+        offset=offset,
     )
-
-    total = db.scalar(select(func.count()).select_from(stmt.order_by(None).subquery())) or 0
-
-    column = _SORT_COLUMNS[sort]
-    stmt = stmt.order_by(
-        column.asc() if order == "asc" else column.desc(),
-        Incident.id.asc(),
-    )
-    items = list(db.scalars(stmt.limit(limit).offset(offset)).all())
+    total = db.scalar(count) or 0
+    items = list(db.scalars(page).all())
     return items, int(total)
 
 
