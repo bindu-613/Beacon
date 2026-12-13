@@ -7,6 +7,7 @@ quota across replicas.
 
 from __future__ import annotations
 
+import ipaddress
 import math
 import threading
 import time
@@ -70,3 +71,54 @@ class SlidingWindowLimiter:
             self._hits.pop(key, None)
         while len(self._hits) > self._max_keys:
             self._hits.pop(next(iter(self._hits)))
+
+
+@dataclass(slots=True, frozen=True)
+class ClientAddress:
+    """The address a request is budgeted under, and where it came from.
+
+    ``source`` explains the choice, for the RATE_LIMIT_DEBUG log line:
+    ``peer`` (no trusted proxy), ``forwarded`` (taken from X-Forwarded-For), or
+    ``peer:no-header`` / ``peer:short-header`` / ``peer:invalid-entry`` when a
+    trusted header could not be used and the socket address was used instead.
+    """
+
+    address: str
+    source: str
+
+
+def resolve_client_address(
+    forwarded_for: str | None,
+    peer: str | None,
+    *,
+    trusted_proxy: bool,
+    hops: int = 0,
+) -> ClientAddress:
+    """Pick the client address from X-Forwarded-For, counting from the right.
+
+    Each proxy appends the address it received the request from, so the right
+    end of the header is written by our own infrastructure and the left end by
+    whoever sent the request. With ``hops=0`` the last entry is used: the
+    address our nearest trusted proxy saw. Each extra hop steps one entry
+    further left, past another proxy we trust. Entries further left than that
+    are never used, because a client can put anything there.
+
+    If the header is missing, has fewer entries than the hops require, or the
+    chosen entry is not an IP address, the socket peer is used instead. That
+    can merge clients into one budget, but it can never be forged.
+    """
+    fallback = peer or "unknown"
+    if not trusted_proxy:
+        return ClientAddress(fallback, "peer")
+    if not forwarded_for or not forwarded_for.strip():
+        return ClientAddress(fallback, "peer:no-header")
+
+    entries = [entry.strip() for entry in forwarded_for.split(",")]
+    if len(entries) <= hops:
+        return ClientAddress(fallback, "peer:short-header")
+
+    candidate = entries[-(hops + 1)]
+    try:
+        return ClientAddress(str(ipaddress.ip_address(candidate)), "forwarded")
+    except ValueError:
+        return ClientAddress(fallback, "peer:invalid-entry")

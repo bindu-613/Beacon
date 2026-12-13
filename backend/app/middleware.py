@@ -12,7 +12,7 @@ from starlette.responses import JSONResponse, Response
 from app.core.config import Settings
 from app.core.context import request_id_ctx
 from app.core.errors import error_body
-from app.core.rate_limit import SlidingWindowLimiter
+from app.core.rate_limit import ClientAddress, SlidingWindowLimiter, resolve_client_address
 
 logger = logging.getLogger("incident_tracker.http")
 
@@ -83,6 +83,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self._insight_limit = settings.rate_limit_insight_requests
         self._write_limit = settings.rate_limit_write_requests
         self._trusted_proxy = settings.trusted_proxy
+        self._hops = settings.trusted_proxy_hops
         self._insight_path = re.compile(
             rf"^{re.escape(settings.api_prefix)}/incidents/[^/]+/insights/?$"
         )
@@ -95,7 +96,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if limit <= 0:
             return await call_next(request)
 
-        client = self._client_ip(request)
+        client = self._client_address(request).address
         decision = self.limiter.hit(f"{bucket}:{client}", limit)
 
         if not decision.allowed:
@@ -130,11 +131,10 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             return "write", self._write_limit
         return "read", 0
 
-    def _client_ip(self, request: Request) -> str:
-        if self._trusted_proxy:
-            forwarded = request.headers.get("x-forwarded-for")
-            if forwarded:
-                # The last hop is the address our proxy saw; earlier entries can
-                # be supplied by the client, so they must not pick the bucket.
-                return forwarded.split(",")[-1].strip() or "unknown"
-        return request.client.host if request.client else "unknown"
+    def _client_address(self, request: Request) -> ClientAddress:
+        return resolve_client_address(
+            request.headers.get("x-forwarded-for"),
+            request.client.host if request.client else None,
+            trusted_proxy=self._trusted_proxy,
+            hops=self._hops,
+        )

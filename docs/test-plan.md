@@ -108,7 +108,8 @@ The limiter already existed (`backend/app/core/rate_limit.py`,
 | `RATE_LIMIT_WINDOW_SECONDS` | `60` | Length of the sliding window |
 | `RATE_LIMIT_WRITE_REQUESTS` | `60` | POST/PUT/PATCH/DELETE per client address per window, except insight generation |
 | `RATE_LIMIT_INSIGHT_REQUESTS` | `10` | `POST /api/v1/incidents/{id}/insights` per client address per window |
-| `TRUSTED_PROXY` | `false` | Use the last `X-Forwarded-For` entry as the client address |
+| `TRUSTED_PROXY` | `false` | Take the client address from `X-Forwarded-For` instead of the socket |
+| `TRUSTED_PROXY_HOPS` | `0` | Which entry, counted from the right: `0` is the last one; each extra trusted proxy in the chain adds one |
 
 A limit of `0` turns that bucket off. Reads and `/health` are never limited.
 Counters live in the API process, so each worker has its own.
@@ -122,6 +123,12 @@ The HTTP tests check, against the running stack:
 - another client address keeps its own budget;
 - insight generation has its own budget, separate from other writes;
 - prepending addresses to `X-Forwarded-For` does not buy a new budget.
+
+Unit tests in `tests/test_client_address.py` cover the hop count: 0, 1 and 2
+hops on a three-proxy chain, a forged leftmost entry, a missing header, a
+header shorter than the hop count, invalid entries (fall back to the socket
+address), IPv6 normalisation, and the middleware budgeting two visitors
+behind the same proxies separately.
 
 Each test claims its own address through `X-Forwarded-For` (the API trusts it
 behind compose), so budgets never leak between tests. The requests that spend

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
@@ -54,6 +54,10 @@ class Settings(BaseSettings):
     rate_limit_write_requests: int = 60
     #: Only honour X-Forwarded-For when the API sits behind a proxy that sets it.
     trusted_proxy: bool = False
+    #: Extra trusted proxies between the client and the proxy nearest the API.
+    #: 0 uses the last X-Forwarded-For entry; each hop steps one entry left.
+    #: The leftmost (client-written) entries are never trusted beyond that.
+    trusted_proxy_hops: int = Field(default=0, ge=0, le=10)
 
     # --- AI insights -----------------------------------------------------
     # "mock" works offline; set LLM_PROVIDER=anthropic|openai|bedrock for a real model.

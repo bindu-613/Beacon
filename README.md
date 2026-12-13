@@ -137,6 +137,7 @@ bun run dev
 | `RATE_LIMIT_WRITE_REQUESTS` | `60` | Writes other than insight generation |
 | `RATE_LIMIT_INSIGHT_REQUESTS` | `10` | Insight generations |
 | `TRUSTED_PROXY` | `false` | Honour `X-Forwarded-For` only behind a proxy that sets it |
+| `TRUSTED_PROXY_HOPS` | `0` | With `TRUSTED_PROXY`, how many entries to step left from the end of `X-Forwarded-For`: `0` is the last entry (the address the nearest proxy saw), each extra trusted proxy adds one. Entries further left are never used, and a missing, short or invalid header falls back to the socket address |
 | `E2E_MODE` | `false` | Test stack only: mounts `POST /api/v1/__e2e__/reset`. Refused when `ENVIRONMENT=production`; never set in `render.yaml` or `docker-compose.prod.yml` |
 
 ### Seeding and resetting data
