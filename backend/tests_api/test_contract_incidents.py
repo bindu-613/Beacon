@@ -5,7 +5,6 @@ from __future__ import annotations
 import uuid
 
 import httpx
-import pytest
 
 from tests_api.conftest import API
 from tests_api.contracts import (
@@ -45,11 +44,6 @@ def test_create_returns_201_and_the_incident(api: httpx.Client, unique) -> None:
     assert incident.resolved_at is None
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="README promises trimmed strings, but the API stores surrounding spaces as sent "
-    "(only the UI trims). Open question: fix the API or the README.",
-)
 def test_create_trims_surrounding_whitespace(api: httpx.Client, unique) -> None:
     title = unique("Trim contract")
     response = api.post(
@@ -58,6 +52,11 @@ def test_create_trims_surrounding_whitespace(api: httpx.Client, unique) -> None:
     assert response.status_code == 201
     assert response.json()["title"] == title
     assert response.json()["reporter"] == "api-tests"
+
+
+def test_whitespace_only_title_is_422(api: httpx.Client) -> None:
+    response = api.post(f"{API}/incidents", json={"title": "   ", "reporter": "api-tests"})
+    assert_error(response, 422, "validation_error")
 
 
 def test_get_returns_the_incident_and_embeds_notes_on_request(

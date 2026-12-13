@@ -41,10 +41,10 @@ Out of scope for now:
 
 | Layer | Where | Count | Runs against | Time |
 |---|---|---|---|---|
-| Unit and in-process API | `backend/tests/` | 125 | App in process, in-memory SQLite, network blocked | ~7 s |
+| Unit and in-process API | `backend/tests/` | 140 | App in process, in-memory SQLite, network blocked | ~7 s |
 | Script tests | `scripts/tests/` | 16 | Pure Python | ~1 s |
 | Frontend unit | `frontend/src/**/*.test.ts(x)` | 8 | jsdom | ~15 s |
-| API contract over HTTP | `backend/tests_api/` (`-m api`) | 33 (1 expected failure) | Running compose stack, Postgres | ~17 s |
+| API contract over HTTP | `backend/tests_api/` (`-m api`) | 34 | Running compose stack, Postgres | ~17 s |
 | End to end | `e2e/tests/` | 13 | Browser → nginx → API → Postgres | ~14 s |
 
 Why each thing sits where it does:
@@ -210,10 +210,5 @@ workflow but **has not been run on a Jenkins server**.
 
 ## Known gaps
 
-- **Strings are not trimmed by the API.** The README promises trimmed strings,
-  but the API stores surrounding spaces as sent (only the UI trims).
-  `tests_api/test_contract_incidents.py::test_create_trims_surrounding_whitespace`
-  is a strict `xfail` that records this: it will fail once the behaviour is
-  fixed, so the marker gets removed then.
 - Python has no static type checker configured; `ruff` covers lint only.
 - The e2e suite runs on Chromium only.

@@ -5,11 +5,11 @@ import uuid
 from pydantic import Field
 
 from app.models.enums import IncidentStatus, Severity
-from app.schemas.common import APIModel, UTCDateTime
+from app.schemas.common import APIModel, InputModel, UTCDateTime
 from app.schemas.incident_note import NoteRead
 
 
-class IncidentCreate(APIModel):
+class IncidentCreate(InputModel):
     title: str = Field(min_length=3, max_length=200)
     description: str | None = Field(default=None, max_length=20000)
     severity: Severity = Severity.sev3
@@ -20,7 +20,7 @@ class IncidentCreate(APIModel):
     started_at: UTCDateTime | None = None
 
 
-class IncidentUpdate(APIModel):
+class IncidentUpdate(InputModel):
     title: str | None = Field(default=None, min_length=3, max_length=200)
     description: str | None = Field(default=None, max_length=20000)
     severity: Severity | None = None
