@@ -1,0 +1,18 @@
+# Test-only override: never use it for a deployment.
+#
+#   docker compose -p beacon-e2e -f docker-compose.yml -f docker-compose.test.yml up -d --build
+#
+# The separate project name (-p beacon-e2e) gives the tests their own database
+# volume, so the reset route can never wipe your local dev data.
+#
+# E2E_MODE mounts the reset route the Playwright suite calls before each test.
+# Rate limits default to off here because every browser request reaches the API
+# through nginx from the same address; the API contract job turns them back on
+# (RATE_LIMIT_WRITE_REQUESTS / RATE_LIMIT_INSIGHT_REQUESTS) to test the 429s.
+services:
+  api:
+    environment:
+      E2E_MODE: "1"
+      SEED_ON_START: "true"
+      RATE_LIMIT_WRITE_REQUESTS: ${RATE_LIMIT_WRITE_REQUESTS:-0}
+      RATE_LIMIT_INSIGHT_REQUESTS: ${RATE_LIMIT_INSIGHT_REQUESTS:-0}
