@@ -159,6 +159,8 @@ address and shares one rate limit.
 3. Note each device's public IPv4 address (search "what is my IP" on it) and
    keep its first two numbers, for example `203.0`. The masked log keeps
    exactly those two numbers and hides the rest.
+   If a device only shows an IPv6 address, the log keeps its first two
+   groups instead (`2001:db8::/32#...`).
 4. From two different networks (for example a laptop on Wi-Fi and a phone on
    mobile data), open the demo and add a note on each.
 5. In **Logs**, search for `rate_limit_debug`. There is one line per write:

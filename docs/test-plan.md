@@ -136,12 +136,13 @@ a budget target random incident IDs, so they answer 404 and leave no rows. The
 tests read the limits from the same variables the stack uses, and skip with a
 reason when a bucket is `0`.
 
-**Open question about Render.** On Render, nginx in `beacon-web` replaces
-`X-Forwarded-For` and then calls the API through its public URL. If Render's
-proxy appends its own hop, the last entry the API trusts is `beacon-web`'s
-outgoing address, and every visitor shares one budget. This cannot be tested
-from here; the API's `rate_limited` log lines on Render show the `client_ip`
-that was used.
+**Open question about Render.** The chain there is browser → Render edge →
+nginx → Render edge → API, so the browser is not the last
+`X-Forwarded-For` entry. nginx now appends to the header instead of replacing
+it, and `TRUSTED_PROXY_HOPS` picks the right entry, but the correct count for
+Render can only be read from its logs. `docs/deploy-render.md` describes the
+check with `RATE_LIMIT_DEBUG`. Until it is done, `render.yaml` uses generous
+limits (600 writes and 120 insights a minute).
 
 ## Test data strategy
 
