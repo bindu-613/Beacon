@@ -137,6 +137,7 @@ bun run dev
 | `RATE_LIMIT_WRITE_REQUESTS` | `60` | Writes other than insight generation |
 | `RATE_LIMIT_INSIGHT_REQUESTS` | `10` | Insight generations |
 | `TRUSTED_PROXY` | `false` | Honour `X-Forwarded-For` only behind a proxy that sets it |
+| `E2E_MODE` | `false` | Test stack only: mounts `POST /api/v1/__e2e__/reset`. Refused when `ENVIRONMENT=production`; never set in `render.yaml` or `docker-compose.prod.yml` |
 
 ### Seeding and resetting data
 
@@ -153,15 +154,15 @@ cd backend
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest        # 116 tests
+.venv/Scripts/python.exe -m pytest        # 125 tests (add --cov for coverage)
 .venv/Scripts/python.exe -m ruff check .
 
 cd ../frontend
-bun run test                              # 8 tests
+bun run test                              # 8 tests (bun run coverage for coverage)
 bun run typecheck && bun run build
 ```
 
-That is 124 tests in total: 116 backend and 8 frontend. The backend suite is offline by construction — an autouse guard in `tests/conftest.py` blocks every httpx transport and every non-loopback socket connect, and `tests/test_network_guard.py` asserts the guard is really in place, so a test that reached a real provider would fail instead of passing by accident. Everything runs against in-memory SQLite created per test.
+Those are the offline suites: 125 backend and 8 frontend tests. Two more suites run against the Docker stack: HTTP contract tests in `backend/tests_api/` (`pytest -m api`) and a Playwright suite in `e2e/`. [docs/test-plan.md](docs/test-plan.md) covers how to start the stack for them, what each layer tests, test data and flaky-test handling. The backend suite is offline by construction — an autouse guard in `tests/conftest.py` blocks every httpx transport and every non-loopback socket connect, and `tests/test_network_guard.py` asserts the guard is really in place, so a test that reached a real provider would fail instead of passing by accident. Everything runs against in-memory SQLite created per test.
 
 CI (`.github/workflows/ci.yml`) runs ruff and pytest with `LLM_PROVIDER=mock`, then the frontend typecheck, tests and production build. A migrations job upgrades a fresh Postgres service container and runs `alembic check`, so a model change without a migration fails the build; a final job validates `docker-compose.yml` and builds both images.
 
