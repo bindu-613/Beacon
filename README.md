@@ -33,6 +33,7 @@ Beacon is the responder's view of an incident: what broke, how bad it is, who is
 - **Demo mode**: the mock provider quotes real details from the record and every panel says so (see below).
 - **Structured logging with request IDs**: one JSON line per request, the ID echoed in `X-Request-ID` and in error bodies.
 - **Rate limiting** per client IP: 60 writes a minute, 10 insight generations a minute, `429` with `Retry-After` and a logged event. Reads and `/health` are never budgeted.
+- **Prometheus metrics** (opt-in, `METRICS_ENABLED`): request counts and latency by route template and status, LLM calls, latency, attempts and tokens (marked `estimated` for the mock), rate-limit rejections, and database query time by SQL verb.
 - **Docker** Compose stack (Postgres 16 + API + nginx) and **GitHub Actions** CI covering lint, tests, migrations and image builds.
 
 ## Demo mode
@@ -128,6 +129,7 @@ bun run dev
 | `DATABASE_URL` | `sqlite:///./incident_tracker.db` | Compose passes a `postgresql+psycopg://` URL; Render uses `sqlite:////tmp/beacon.db` |
 | `CORS_ORIGINS` | local Vite origins | JSON array of allowed browser origins |
 | `LOG_LEVEL` | `INFO` | Root log level for the JSON logs |
+| `METRICS_ENABLED` | `false` | Prometheus metrics at `/metrics` (API port only; nginx does not proxy it). Off on Render |
 | `LLM_PROVIDER` | `mock` | `mock`, `anthropic`, `openai` or `bedrock` |
 | `LLM_TIMEOUT_SECONDS` | `20` | Per-call bound |
 | `LLM_MAX_RETRIES` | `1` | Retries, only for retryable failures |

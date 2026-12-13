@@ -38,6 +38,10 @@ class Settings(BaseSettings):
 
     log_level: str = "INFO"
 
+    #: Expose Prometheus metrics at /metrics and time HTTP requests and database
+    #: queries. Off by default and on Render; turned on for local load tests.
+    metrics_enabled: bool = False
+
     #: Mounts the test-only reset route used by the Playwright suite. Never set
     #: in docker-compose.prod.yml or render.yaml; refused when ENVIRONMENT is
     #: production.

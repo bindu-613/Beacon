@@ -25,6 +25,9 @@ services:
       # psycopg 3 driver, installed by the image's `.[postgres]` extra.
       DATABASE_URL: postgresql+psycopg://${POSTGRES_USER:-incident}:${POSTGRES_PASSWORD:-incident}@db:5432/${POSTGRES_DB:-incident_tracker}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      # Prometheus metrics at /metrics. nginx does not proxy that path, so it is
+      # only reachable on the API port (8010) even when on.
+      METRICS_ENABLED: ${METRICS_ENABLED:-false}
       CORS_ORIGINS: '["http://localhost:${WEB_PORT:-8080}","http://127.0.0.1:${WEB_PORT:-8080}"]'
       # The stack always runs the offline mock: no LLM key is passed in, so the
       # deployed demo cannot call a real model or incur provider usage.

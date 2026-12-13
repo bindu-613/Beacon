@@ -53,6 +53,10 @@ def get_engine() -> Engine:
         )
         if settings.database_url.startswith("sqlite"):
             event.listen(_engine, "connect", _enable_sqlite_foreign_keys)
+        if settings.metrics_enabled:
+            from app.core.metrics import instrument_engine
+
+            instrument_engine(_engine)
     return _engine
 
 

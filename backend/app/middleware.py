@@ -11,6 +11,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp
 
+from app.core import metrics
 from app.core.config import Settings
 from app.core.context import request_id_ctx
 from app.core.errors import error_body
@@ -73,6 +74,46 @@ class RequestContextMiddleware(BaseHTTPMiddleware):
             request_id_ctx.reset(token)
 
 
+class MetricsMiddleware(BaseHTTPMiddleware):
+    """Counts and times every request by method, route template and status.
+
+    The route label is the matched route's template (``/api/v1/incidents/
+    {incident_id}``), found by matching the request against the app's routes,
+    so IDs never become label values. Anything that matches no route is
+    labelled ``<unmatched>``.
+    """
+
+    async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
+        started = time.perf_counter()
+        status = 500
+        try:
+            response = await call_next(request)
+            status = response.status_code
+            return response
+        finally:
+            metrics.observe_http(
+                request.method,
+                metrics.RATE_LIMITED_ROUTE if status == 429 else _route_template(request),
+                status,
+                time.perf_counter() - started,
+            )
+
+
+def _route_template(request: Request) -> str:
+    """The request path with every path parameter replaced by ``{name}``.
+
+    FastAPI records the matched route in the scope; a request that matched
+    nothing has no route there. Rebuilding the template from the real path
+    keeps the full prefix (the stored route path omits an include prefix)
+    while making sure no ID ever reaches a label.
+    """
+    if request.scope.get("route") is None:
+        return metrics.UNMATCHED_ROUTE
+    by_value = {str(value): name for name, value in request.path_params.items()}
+    segments = request.url.path.split("/")
+    return "/".join(f"{{{by_value[seg]}}}" if seg in by_value else seg for seg in segments)
+
+
 class RateLimitMiddleware(BaseHTTPMiddleware):
     """Per-client-IP budgets for writes, so one client cannot dominate the demo.
 
@@ -113,6 +154,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         decision = self.limiter.hit(f"{bucket}:{client}", limit)
 
         if not decision.allowed:
+            metrics.RATE_LIMIT_REJECTIONS.labels(bucket).inc()
             logger.warning(
                 "request rate limited",
                 extra={

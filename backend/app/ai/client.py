@@ -10,6 +10,7 @@ import httpx
 
 from app.ai.base import LLMError, LLMProvider, LLMResponse
 from app.ai.mock import root_cause_payload, summary_payload
+from app.core import metrics
 from app.core.config import Settings
 
 logger = logging.getLogger("incident_tracker.llm")
@@ -296,6 +297,20 @@ def log_llm_call(
         "output_tokens": response.output_tokens if response else None,
     }
     payload.update(extra)
+    # The mock does not count tokens; it divides characters by four.
+    tokens_estimated = provider == "mock"
+    payload["tokens_estimated"] = tokens_estimated
+
+    metrics.observe_llm_call(
+        provider=provider,
+        kind=str(extra.get("insight_kind", "unknown")),
+        success=success,
+        attempts=attempts,
+        seconds=latency_ms / 1000,
+        input_tokens=response.input_tokens if response else None,
+        output_tokens=response.output_tokens if response else None,
+        tokens_estimated=tokens_estimated,
+    )
 
     if success:
         logger.info("llm call completed", extra=payload)

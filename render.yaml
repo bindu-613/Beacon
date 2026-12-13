@@ -44,6 +44,9 @@ services:
         value: "120"
       - key: LOG_LEVEL
         value: INFO
+      # /metrics stays off on the public demo.
+      - key: METRICS_ENABLED
+        value: "false"
 
   - type: web
     name: beacon-web

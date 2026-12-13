@@ -4,7 +4,7 @@ import logging
 
 from fastapi import Depends, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -15,7 +15,12 @@ from app.core.config import Settings, get_settings
 from app.core.errors import register_exception_handlers
 from app.core.logging import configure_logging
 from app.db.session import get_db
-from app.middleware import REQUEST_ID_HEADER, RateLimitMiddleware, RequestContextMiddleware
+from app.middleware import (
+    REQUEST_ID_HEADER,
+    MetricsMiddleware,
+    RateLimitMiddleware,
+    RequestContextMiddleware,
+)
 
 logger = logging.getLogger("incident_tracker.app")
 
@@ -53,10 +58,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "debug": settings.rate_limit_debug,
         },
     )
+    if settings.metrics_enabled:
+        # Outside the rate limiter, so 429s are counted too.
+        app.add_middleware(MetricsMiddleware)
     app.add_middleware(RequestContextMiddleware)
 
     register_exception_handlers(app)
     app.include_router(api_router, prefix=settings.api_prefix)
+
+    if settings.metrics_enabled:
+        from app.core import metrics
+
+        @app.get("/metrics", tags=["system"], include_in_schema=False)
+        def prometheus_metrics() -> Response:
+            return Response(metrics.render(), media_type=metrics.CONTENT_TYPE)
 
     if settings.e2e_mode:
         if settings.environment.strip().lower() in {"production", "prod"}:
