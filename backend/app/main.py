@@ -46,6 +46,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     register_exception_handlers(app)
     app.include_router(api_router, prefix=settings.api_prefix)
 
+    if settings.e2e_mode:
+        if settings.environment.strip().lower() in {"production", "prod"}:
+            raise RuntimeError("E2E_MODE must never be enabled when ENVIRONMENT is production")
+        from app.api.e2e import router as e2e_router
+
+        logger.warning("E2E_MODE is on: the test-only reset route is mounted")
+        app.include_router(e2e_router, prefix=settings.api_prefix)
+
     #: "demo" means the offline mock provider is active, so the UI must say so
     #: instead of presenting canned text as an analysis.
     ai_mode = "demo" if settings.llm_provider.strip().lower() == "mock" else "live"

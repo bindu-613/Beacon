@@ -38,6 +38,11 @@ class Settings(BaseSettings):
 
     log_level: str = "INFO"
 
+    #: Mounts the test-only reset route used by the Playwright suite. Never set
+    #: in docker-compose.prod.yml or render.yaml; refused when ENVIRONMENT is
+    #: production.
+    e2e_mode: bool = False
+
     # --- Rate limiting ------------------------------------------------------
     # Protects the demo server from one client dominating it. In-memory and
     # per-process: enough for a single API container, not a distributed quota.
