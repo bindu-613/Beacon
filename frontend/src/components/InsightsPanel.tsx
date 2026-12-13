@@ -46,7 +46,7 @@ export default function InsightsPanel({ incidentId }: Props) {
       <section className="card insights-head">
         <div className="card-head">
           <h2>AI insights</h2>
-          {demoMode && <span className="pill demo">{DEMO_BADGE}</span>}
+          {demoMode && <span className="pill demo" data-testid="demo-badge">{DEMO_BADGE}</span>}
         </div>
         <p className="muted">
           {demoMode
@@ -94,7 +94,11 @@ function InsightCard({ kind, insight, busy, deleting, onGenerate, onDelete }: Ca
   const failed = insight?.status === 'failed';
 
   return (
-    <section className={`card insight-card ${ready ? 'ready' : ''}`}>
+    <section
+      className={`card insight-card ${ready ? 'ready' : ''}`}
+      data-testid={`insight-${kind}`}
+      data-status={insight?.status ?? 'none'}
+    >
       <header className="card-head">
         <div>
           <h3>{copy.title}</h3>
@@ -112,7 +116,13 @@ function InsightCard({ kind, insight, busy, deleting, onGenerate, onDelete }: Ca
               Delete
             </button>
           )}
-          <button type="button" className="button small" onClick={onGenerate} disabled={busy}>
+          <button
+            type="button"
+            className="button small"
+            data-testid={`insight-generate-${kind}`}
+            onClick={onGenerate}
+            disabled={busy}
+          >
             {busy ? 'Working…' : ready ? 'Regenerate' : copy.cta}
           </button>
         </div>
@@ -140,7 +150,7 @@ function InsightCard({ kind, insight, busy, deleting, onGenerate, onDelete }: Ca
       )}
 
       {ready && insight.model && (
-        <footer className="insight-foot muted small">
+        <footer className="insight-foot muted small" data-testid={`insight-footer-${kind}`}>
           {insight.model === 'mock-local'
             ? 'sample output · mock-local (no model was called)'
             : insight.model}

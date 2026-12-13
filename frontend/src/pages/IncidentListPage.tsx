@@ -111,6 +111,7 @@ export default function IncidentListPage() {
           <span>Search</span>
           <input
             type="search"
+            data-testid="incident-search"
             placeholder="Title or description…"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
@@ -119,6 +120,7 @@ export default function IncidentListPage() {
         <label className="field">
           <span>Severity</span>
           <select
+            data-testid="filter-severity"
             value={severity}
             onChange={(event) => updateParams({ severity: event.target.value || null })}
           >
@@ -133,6 +135,7 @@ export default function IncidentListPage() {
         <label className="field">
           <span>Status</span>
           <select
+            data-testid="filter-status"
             value={status}
             onChange={(event) => updateParams({ status: event.target.value || null })}
           >
@@ -148,6 +151,7 @@ export default function IncidentListPage() {
           <button
             type="button"
             className="button ghost"
+            data-testid="filter-clear"
             onClick={() => updateParams({ severity: null, status: null, q: null })}
           >
             Clear
@@ -189,9 +193,9 @@ export default function IncidentListPage() {
               </thead>
               <tbody>
                 {incidentsQuery.data.items.map((incident) => (
-                  <tr key={incident.id}>
+                  <tr key={incident.id} data-testid="incident-row">
                     <td>
-                      <SeverityBadge severity={incident.severity} />
+                      <SeverityBadge severity={incident.severity} testId="row-severity" />
                     </td>
                     <td>
                       <Link className="row-link" to={`/incidents/${incident.id}`}>
@@ -200,7 +204,7 @@ export default function IncidentListPage() {
                       <span className="row-meta">{incident.reporter} reported</span>
                     </td>
                     <td>
-                      <StatusBadge status={incident.status} />
+                      <StatusBadge status={incident.status} testId="row-status" />
                     </td>
                     <td className="mono">{incident.service ?? '—'}</td>
                     <td>{incident.assignee ?? <span className="muted">Unassigned</span>}</td>
@@ -211,7 +215,7 @@ export default function IncidentListPage() {
             </table>
 
             <footer className="pagination">
-              <span className="muted">
+              <span className="muted" data-testid="incident-range">
                 {offset + 1}–{offset + incidentsQuery.data.items.length} of{' '}
                 {incidentsQuery.data.total}
               </span>

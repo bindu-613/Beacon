@@ -39,7 +39,7 @@ export default function NotesPanel({ incidentId, notes }: Props) {
     <section className="card">
       <header className="card-head">
         <h2>Timeline</h2>
-        <span className="muted">{notes.length} note{notes.length === 1 ? '' : 's'}</span>
+        <span className="muted" data-testid="note-count">{notes.length} note{notes.length === 1 ? '' : 's'}</span>
       </header>
 
       {notes.length === 0 ? (
@@ -47,7 +47,7 @@ export default function NotesPanel({ incidentId, notes }: Props) {
       ) : (
         <ol className="timeline">
           {notes.map((note) => (
-            <li key={note.id} className={`timeline-item note-${note.note_type}`}>
+            <li key={note.id} className={`timeline-item note-${note.note_type}`} data-testid="timeline-note">
               <div className="timeline-meta">
                 <strong>{note.author}</strong>
                 <span className={`pill subtle`}>{label(note.note_type)}</span>
@@ -61,6 +61,8 @@ export default function NotesPanel({ incidentId, notes }: Props) {
 
       <form className="note-form" onSubmit={onSubmit}>
         <textarea
+          data-testid="note-body"
+          aria-label="Note"
           required
           rows={3}
           maxLength={20000}
@@ -72,6 +74,7 @@ export default function NotesPanel({ incidentId, notes }: Props) {
           <label className="field">
             <span>Author</span>
             <input
+              data-testid="note-author"
               required
               maxLength={120}
               value={author}
@@ -82,6 +85,7 @@ export default function NotesPanel({ incidentId, notes }: Props) {
           <label className="field">
             <span>Type</span>
             <select
+              data-testid="note-type"
               value={noteType}
               onChange={(event) => setNoteType(event.target.value as NoteType)}
             >
@@ -92,7 +96,7 @@ export default function NotesPanel({ incidentId, notes }: Props) {
               ))}
             </select>
           </label>
-          <button className="button primary" type="submit" disabled={addNote.isPending}>
+          <button className="button primary" type="submit" data-testid="note-submit" disabled={addNote.isPending}>
             {addNote.isPending ? 'Adding…' : 'Add note'}
           </button>
         </div>

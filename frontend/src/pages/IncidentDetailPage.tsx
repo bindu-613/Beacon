@@ -74,13 +74,13 @@ export default function IncidentDetailPage() {
       <section className="page-head">
         <div className="stack-tight">
           <div className="badge-row">
-            <SeverityBadge severity={incident.severity} />
-            <StatusBadge status={incident.status} />
+            <SeverityBadge severity={incident.severity} testId="incident-severity" />
+            <StatusBadge status={incident.status} testId="incident-status" />
             <span className="muted">
               {durationLabel(incident.status, incident.started_at, incident.resolved_at)}
             </span>
           </div>
-          <h1>{incident.title}</h1>
+          <h1 data-testid="incident-title">{incident.title}</h1>
           <p className="muted">
             {incident.service ? <span className="mono">{incident.service}</span> : 'No service'} ·{' '}
             reported by {incident.reporter} · started {formatDateTime(incident.started_at)}
@@ -91,6 +91,7 @@ export default function IncidentDetailPage() {
           <label className="field">
             <span>Severity</span>
             <select
+              data-testid="severity-select"
               value={incident.severity}
               disabled={updateIncident.isPending}
               onChange={(event) => patch({ severity: event.target.value as Severity })}
@@ -105,6 +106,7 @@ export default function IncidentDetailPage() {
           <label className="field">
             <span>Status</span>
             <select
+              data-testid="status-select"
               value={incident.status}
               disabled={updateIncident.isPending}
               onChange={(event) => patch({ status: event.target.value as IncidentStatus })}
