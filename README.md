@@ -152,6 +152,7 @@ cd backend
 .venv/Scripts/python.exe -m app.seed --reset          # wipe incidents, notes, insights, recreate them
 .venv/Scripts/python.exe -m app.seed --count 10       # smaller set
 .venv/Scripts/python.exe -m app.seed --seed 7         # different layout
+.venv/Scripts/python.exe -m app.seed --large --reset  # 50,000 incidents for performance work (bulk insert)
 ```
 
 ## Testing

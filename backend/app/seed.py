@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import argparse
 import random
+import uuid
 from datetime import UTC, datetime, timedelta
 from typing import TypedDict
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, insert, select
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
@@ -521,6 +522,61 @@ def seed_incidents(
     return seeded_incidents, seeded_notes, skipped_incidents
 
 
+#: Size of the --large dataset used for the performance study (docs/performance.md).
+LARGE_COUNT = 50_000
+_BATCH = 2_000
+
+
+def _columns(row: object, columns: list[str]) -> dict[str, object]:
+    return {name: getattr(row, name) for name in columns}
+
+
+def seed_large(
+    session: Session, *, count: int = LARGE_COUNT, reset: bool = False, rng: random.Random
+) -> tuple[int, int]:
+    """Bulk-insert ``count`` incidents with the same scenarios, notes and spread.
+
+    The demo seed keys rows on their title, which only has a few hundred
+    distinct values; here every title gets a ``#n`` suffix so the set is as
+    large as asked. Rows are built with the same helpers as the demo seed (so
+    statuses, severities, timelines and notes per incident are distributed the
+    same way) and inserted in batches with Core ``insert`` instead of one ORM
+    object at a time. Returns ``(incidents, notes)``.
+    """
+    if reset:
+        session.execute(delete(AIInsight))
+        session.execute(delete(IncidentNote))
+        session.execute(delete(Incident))
+        session.commit()
+
+    incident_columns = [c.key for c in Incident.__table__.columns]
+    note_columns = [c.key for c in IncidentNote.__table__.columns]
+    now = datetime.now(UTC)
+    combinations = _combinations()
+    incidents_done = notes_done = 0
+
+    for start in range(0, count, _BATCH):
+        incident_rows: list[dict[str, object]] = []
+        note_rows: list[dict[str, object]] = []
+        for index in range(start, min(start + _BATCH, count)):
+            scenario, region = combinations[index % len(combinations)]
+            incident = _build_incident(rng, scenario, region, now)
+            incident.id = uuid.uuid4()
+            incident.title = f"{incident.title} #{index + 1}"
+            incident_rows.append(_columns(incident, incident_columns))
+            for note in _build_notes(rng, scenario, incident):
+                note.id = uuid.uuid4()
+                note_rows.append(_columns(note, note_columns))
+        session.execute(insert(Incident), incident_rows)
+        session.execute(insert(IncidentNote), note_rows)
+        session.commit()
+        incidents_done += len(incident_rows)
+        notes_done += len(note_rows)
+        print(f"  {incidents_done}/{count} incidents", flush=True)
+
+    return incidents_done, notes_done
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--count", type=int, default=50, help="number of incidents to create")
@@ -528,7 +584,21 @@ def main() -> None:
         "--reset", action="store_true", help="delete existing incidents, notes and insights first"
     )
     parser.add_argument("--seed", type=int, default=1337, dest="rng_seed")
+    parser.add_argument(
+        "--large",
+        action="store_true",
+        help=f"bulk-insert a performance dataset ({LARGE_COUNT:,} incidents unless --count is given)",
+    )
     args = parser.parse_args()
+
+    if args.large:
+        count = args.count if args.count != 50 else LARGE_COUNT
+        with get_session_factory()() as session:
+            incidents, notes = seed_large(
+                session, count=count, reset=args.reset, rng=random.Random(args.rng_seed)
+            )
+        print(f"Seeded {incidents} incidents and {notes} notes into {get_settings().database_url}")
+        return
 
     session_factory = get_session_factory()
     with session_factory() as session:
