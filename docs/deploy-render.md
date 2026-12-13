@@ -156,34 +156,40 @@ address and shares one rate limit.
 2. In **Logs**, find the startup line and check the settings:
    `"event": "rate_limit_config"` with `"trusted_proxy": true`,
    `"trusted_proxy_hops": 0` and `"debug": true`.
-3. From two different networks (for example a laptop on Wi-Fi and a phone on
-   mobile data), open the demo and make one change each: add a note.
-4. In **Logs**, search for `rate_limit_debug`. There is one line per write:
+3. Note each device's public IPv4 address (search "what is my IP" on it) and
+   keep its first two numbers, for example `203.0`. The masked log keeps
+   exactly those two numbers and hides the rest.
+4. From two different networks (for example a laptop on Wi-Fi and a phone on
+   mobile data), open the demo and add a note on each.
+5. In **Logs**, search for `rate_limit_debug`. There is one line per write:
 
    ```json
-   {"event": "rate_limit_debug", "bucket": "write", "client_key": "203.0.x.x#1a2b3c4d",
+   {"event": "rate_limit_debug", "bucket": "write", "client_key": "10.204.x.x#5e6f7a8b",
     "key_source": "forwarded", "trusted_proxy_hops": 0, "xff_entries": 3,
-    "xff_masked": "203.0.x.x#1a2b3c4d, 10.204.x.x#5e6f7a8b, 35.230.x.x#9c0d1e2f",
+    "xff_masked": "203.0.x.x#1a2b3c4d, 10.204.x.x#9c0d1e2f, 10.204.x.x#5e6f7a8b",
     "peer_masked": "10.204.x.x#..."}
    ```
 
-   Addresses are masked as a prefix plus a hash. The same address gives the
-   same hash for as long as the API process runs, so compare lines from the
-   same wake-up.
+   Each address is shown as its first two numbers plus a hash. The same
+   address gives the same hash for as long as the API process runs, so compare
+   lines from the same wake-up.
 
-**Correct:** the two visitors' lines have **different** `client_key` values,
-`key_source` is `forwarded`, and each `client_key` equals the first
-`xff_masked` entry that differs between the two visitors.
+**Correct:** each device's `client_key` starts with that device's own two
+numbers (`203.0.x.x#...` for the laptop above), the two devices' keys differ,
+and `key_source` is `forwarded`.
 
-**Incorrect:** both visitors have the **same** `client_key`, usually the
-right-hand `xff_masked` entry, which is a proxy shared by everyone. Then:
+**Incorrect:** the `client_key` starts with a private range (`10.`, `172.16`
+to `172.31`, `192.168.`) or with numbers that are not either device's, and
+usually both devices show the same key. That is a proxy, and every visitor is
+sharing its budget. In the example line above the hop count is wrong. To fix
+it:
 
-- Compare the two visitors' `xff_masked` lists and find the right-most entry
-  that differs between them: that is the browser.
-- `TRUSTED_PROXY_HOPS` = the number of entries to the right of it. In the
-  example above, the browser is first of three, so the value is `2`.
-- Set it in `render.yaml` (and the dashboard), redeploy, and repeat step 3
-  until the keys differ.
+- In `xff_masked`, find the entry that starts with the device's own two
+  numbers. That is the browser.
+- `TRUSTED_PROXY_HOPS` = the number of entries to its right. In the example
+  the browser is first of three, so the value is `2`.
+- Set it in `render.yaml`, redeploy, and repeat steps 4 and 5 until both
+  devices' keys start with their own numbers and differ.
 
 If `key_source` is `peer:short-header` or `peer:invalid-entry`, the hop count
 is larger than the chain, or the chosen entry is not an IP address: lower the
