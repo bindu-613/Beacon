@@ -17,6 +17,11 @@ name: beacon
 services:
   db:
     image: postgres:16.9-alpine
+    # Planner cost of a random page read. The default (4) assumes spinning
+    # disks; this data set is small and cached, and at 4 Postgres drifted back
+    # to full scans for ?q= search under write load despite the trigram
+    # indexes. Measured in docs/performance.md.
+    command: ["postgres", "-c", "random_page_cost=1.1"]
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-incident_tracker}
       POSTGRES_USER: ${POSTGRES_USER:-incident}
