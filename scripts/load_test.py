@@ -43,7 +43,8 @@ import httpx
 
 API = "/api/v1"
 SEARCH_TERMS = ["queue", "timeout", "workflow", "webhook", "latency", "certificate", "export"]
-SERVICES = ["workflow-engine", "core-api", "billing", "integrations", "search", "auth-gateway"]
+# Services from the seed data (backend/app/seed.py).
+SERVICES = ["workflow-engine", "core-api", "reporting-api", "integration-gateway", "auth-service", "scheduler"]
 SEVERITIES = ["sev1", "sev2", "sev3", "sev4"]
 STATUSES = ["open", "in_progress", "mitigated", "resolved", "closed"]
 

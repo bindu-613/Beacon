@@ -32,7 +32,7 @@ LIST_SCENARIOS: list[tuple[str, dict[str, Any]]] = [
     ("list: page 21 (offset 500)", {"offset": 500}),
     ("list: status=open", {"status": IncidentStatus.open}),
     ("list: severity=sev1", {"severity": Severity.sev1}),
-    ("list: service=billing", {"service": "billing"}),
+    ("list: service=core-api", {"service": "core-api"}),
     ("search: q=timeout", {"q": "timeout"}),
 ]
 
@@ -41,7 +41,10 @@ def sql(statement: Any) -> str:
     compiled = statement.compile(
         dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
     )
-    return str(compiled)
+    # Inlining renders ESCAPE '\\' with a doubled backslash and doubles every
+    # % for the driver's pyformat style; with bound parameters (what the API
+    # sends) both are single characters, so undo that for psql.
+    return str(compiled).replace("ESCAPE '\\\\'", "ESCAPE '\\'").replace("%%", "%")
 
 
 def block(title: str, statement: Select[Any] | Any) -> str:
@@ -58,7 +61,8 @@ def statements() -> list[tuple[str, Any]]:
     out.append(
         ("stats: by severity", select(Incident.severity, func.count()).group_by(Incident.severity))
     )
-    newest = select(Incident.id).order_by(Incident.created_at.desc()).limit(1).scalar_subquery()
+    # Any one incident, found by primary key so the lookup itself costs nothing.
+    newest = select(Incident.id).order_by(Incident.id).limit(1).scalar_subquery()
     out.append(
         (
             "detail: notes of one incident",
