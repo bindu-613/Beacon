@@ -10,6 +10,7 @@ import type {
   RootCausePayload,
   SummaryPayload,
 } from '../api/types';
+import { toErrorInfo } from '../lib/errors';
 import { ErrorNote } from './Badges';
 
 interface Props {
@@ -54,9 +55,7 @@ export default function InsightsPanel({ incidentId }: Props) {
             : 'Generated from the incident description and notes. One current insight per kind.'}
         </p>
         {generate.isError && (
-          <ErrorNote
-            message={generate.error instanceof Error ? generate.error.message : 'Generation failed'}
-          />
+          <ErrorNote {...toErrorInfo(generate.error, 'Generation failed')} />
         )}
       </section>
 

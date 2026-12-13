@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 
 import { useAddNote } from '../api/hooks';
 import { NOTE_TYPES, type Note, type NoteType } from '../api/types';
+import { toErrorInfo, type ErrorInfo } from '../lib/errors';
 import { ErrorNote } from './Badges';
 import { label, timeAgo } from '../lib/format';
 
@@ -15,7 +16,7 @@ export default function NotesPanel({ incidentId, notes }: Props) {
   const [body, setBody] = useState('');
   const [author, setAuthor] = useState('');
   const [noteType, setNoteType] = useState<NoteType>('comment');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ErrorInfo | null>(null);
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -29,7 +30,7 @@ export default function NotesPanel({ incidentId, notes }: Props) {
           setNoteType('comment');
         },
         onError: (mutationError) => {
-          setError(mutationError instanceof Error ? mutationError.message : 'Could not add note');
+          setError(toErrorInfo(mutationError, 'Could not add note'));
         },
       },
     );
@@ -100,7 +101,7 @@ export default function NotesPanel({ incidentId, notes }: Props) {
             {addNote.isPending ? 'Adding…' : 'Add note'}
           </button>
         </div>
-        {error && <ErrorNote message={error} />}
+        {error && <ErrorNote {...error} />}
       </form>
     </section>
   );

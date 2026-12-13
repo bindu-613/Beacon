@@ -779,6 +779,18 @@ textarea:focus {
   font-size: 0.86rem;
 }
 
+.error-request-id {
+  display: block;
+  margin-top: 0.35rem;
+  font-size: 0.78rem;
+  opacity: 0.85;
+}
+
+.error-request-id code {
+  user-select: all;
+  word-break: break-all;
+}
+
 @media (max-width: 720px) {
   .incident-table th:nth-child(4),
   .incident-table td:nth-child(4),

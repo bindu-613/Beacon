@@ -57,3 +57,25 @@ test.describe('incident detail', () => {
     await expect(page.getByTestId('status-select')).toHaveValue('mitigated');
   });
 });
+
+test.describe('errors', () => {
+  test('a failed request shows its request ID, matching the API response', async ({ page }) => {
+    const missing = '00000000-0000-4000-8000-000000000000';
+    // The query client retries once, so collect the ID of every attempt.
+    const seen: string[] = [];
+    page.on('response', (response) => {
+      if (response.url().includes(`/api/v1/incidents/${missing}`)) {
+        expect(response.status()).toBe(404);
+        seen.push(response.headers()['x-request-id']);
+      }
+    });
+
+    await page.goto(`/incidents/${missing}`);
+
+    const shown = page.getByTestId('error-request-id');
+    await expect(shown).toBeVisible();
+    const id = (await shown.textContent())?.replace('Request ID: ', '') ?? '';
+    expect(id).toMatch(/^[0-9a-f-]{32,36}$/);
+    expect(seen).toContain(id);
+  });
+});

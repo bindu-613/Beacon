@@ -15,6 +15,22 @@ import type {
 } from './types';
 
 const API_PREFIX = '/api/v1';
+const REQUEST_ID_HEADER = 'X-Request-ID';
+
+/**
+ * A request ID for every call. The API echoes a caller-supplied ID, so the one
+ * shown in an error matches the server's log line, and a request that never
+ * reached the server (network error) still has an ID to quote.
+ * crypto.randomUUID needs a secure context, so plain-HTTP hosts fall back.
+ */
+export function newRequestId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
 
 export class ApiError extends Error {
   readonly status: number;
@@ -53,17 +69,24 @@ function detailMessage(detail: unknown, fallback: string): string {
 }
 
 async function request<T>(path: string, init?: RequestInit, prefix = API_PREFIX): Promise<T> {
+  const requestId = newRequestId();
   let response: Response;
   try {
     response = await fetch(`${prefix}${path}`, {
       ...init,
       headers: {
         'content-type': 'application/json',
+        [REQUEST_ID_HEADER]: requestId,
         ...(init?.headers ?? {}),
       },
     });
   } catch {
-    throw new ApiError(0, 'Cannot reach the API. Is the backend running on port 8000?', 'network_error', null);
+    throw new ApiError(
+      0,
+      'Cannot reach the API. Is the backend running on port 8000?',
+      'network_error',
+      requestId,
+    );
   }
 
   if (response.status === 204) return undefined as T;
@@ -84,7 +107,9 @@ async function request<T>(path: string, init?: RequestInit, prefix = API_PREFIX)
       response.status,
       detailMessage(errorBody.detail, `Request failed with status ${response.status}`),
       typeof errorBody.code === 'string' ? errorBody.code : 'request_failed',
-      typeof errorBody.request_id === 'string' ? errorBody.request_id : null,
+      typeof errorBody.request_id === 'string'
+        ? errorBody.request_id
+        : response.headers.get(REQUEST_ID_HEADER) ?? requestId,
     );
   }
 

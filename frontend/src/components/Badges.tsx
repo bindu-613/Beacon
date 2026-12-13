@@ -18,10 +18,15 @@ export function EmptyState({ title, hint }: { title: string; hint?: string }) {
   );
 }
 
-export function ErrorNote({ message }: { message: string }) {
+export function ErrorNote({ message, requestId }: { message: string; requestId?: string | null }) {
   return (
     <p className="error-note" role="alert">
       {message}
+      {requestId ? (
+        <span className="error-request-id" data-testid="error-request-id">
+          Request ID: <code>{requestId}</code>
+        </span>
+      ) : null}
     </p>
   );
 }

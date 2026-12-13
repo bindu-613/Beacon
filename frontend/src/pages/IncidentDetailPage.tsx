@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useIncident, useUpdateIncident } from '../api/hooks';
 import { SEVERITIES, STATUSES, type IncidentStatus, type Severity } from '../api/types';
 import { ErrorNote, SeverityBadge, StatusBadge } from '../components/Badges';
+import { toErrorInfo, type ErrorInfo } from '../lib/errors';
 import InsightsPanel from '../components/InsightsPanel';
 import NotesPanel from '../components/NotesPanel';
 import { durationLabel, formatDateTime, label } from '../lib/format';
@@ -13,7 +14,7 @@ export default function IncidentDetailPage() {
   const navigate = useNavigate();
   const incidentQuery = useIncident(incidentId);
   const updateIncident = useUpdateIncident(incidentId ?? '');
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<ErrorInfo | null>(null);
   const [slowLoad, setSlowLoad] = useState(false);
   useEffect(() => {
     if (!incidentQuery.isLoading) {
@@ -37,13 +38,7 @@ export default function IncidentDetailPage() {
   if (incidentQuery.isError || !incidentQuery.data) {
     return (
       <div className="stack">
-        <ErrorNote
-          message={
-            incidentQuery.error instanceof Error
-              ? incidentQuery.error.message
-              : 'Incident could not be loaded'
-          }
-        />
+        <ErrorNote {...toErrorInfo(incidentQuery.error, 'Incident could not be loaded')} />
         <Link className="button ghost" to="/incidents">
           Back to incidents
         </Link>
@@ -57,7 +52,7 @@ export default function IncidentDetailPage() {
     setSaveError(null);
     updateIncident.mutate(next, {
       onError: (error) => {
-        setSaveError(error instanceof Error ? error.message : 'Update failed');
+        setSaveError(toErrorInfo(error, 'Update failed'));
       },
     });
   }
@@ -121,7 +116,7 @@ export default function IncidentDetailPage() {
         </div>
       </section>
 
-      {saveError && <ErrorNote message={saveError} />}
+      {saveError && <ErrorNote {...saveError} />}
 
       <div className="detail-grid">
         <div className="stack">

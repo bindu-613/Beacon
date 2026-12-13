@@ -9,6 +9,7 @@ import {
   type Severity,
 } from '../api/types';
 import { EmptyState, ErrorNote, SeverityBadge, StatusBadge } from '../components/Badges';
+import { toErrorInfo } from '../lib/errors';
 import { label, timeAgo } from '../lib/format';
 
 const PAGE_SIZE = 25;
@@ -160,13 +161,7 @@ export default function IncidentListPage() {
       </section>
 
       {incidentsQuery.isError && (
-        <ErrorNote
-          message={
-            incidentsQuery.error instanceof Error
-              ? incidentsQuery.error.message
-              : 'Failed to load incidents'
-          }
-        />
+        <ErrorNote {...toErrorInfo(incidentsQuery.error, 'Failed to load incidents')} />
       )}
 
       <section className="card table-card">
