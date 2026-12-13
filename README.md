@@ -33,6 +33,7 @@ Beacon is the responder's view of an incident: what broke, how bad it is, who is
 - **Demo mode**: the mock provider quotes real details from the record and every panel says so (see below).
 - **Structured logging with request IDs**: one JSON line per request, the ID echoed in `X-Request-ID` and in error bodies.
 - **Rate limiting** per client IP: 60 writes a minute, 10 insight generations a minute, `429` with `Retry-After` and a logged event. Reads and `/health` are never budgeted.
+- **Prometheus metrics** (opt-in, `METRICS_ENABLED`): request counts and latency by route template and status, LLM calls, latency, attempts and tokens (marked `estimated` for the mock), rate-limit rejections, and database query time by SQL verb.
 - **Docker** Compose stack (Postgres 16 + API + nginx) and **GitHub Actions** CI covering lint, tests, migrations and image builds.
 
 ## Demo mode
@@ -128,6 +129,7 @@ bun run dev
 | `DATABASE_URL` | `sqlite:///./incident_tracker.db` | Compose passes a `postgresql+psycopg://` URL; Render uses `sqlite:////tmp/beacon.db` |
 | `CORS_ORIGINS` | local Vite origins | JSON array of allowed browser origins |
 | `LOG_LEVEL` | `INFO` | Root log level for the JSON logs |
+| `METRICS_ENABLED` | `false` | Prometheus metrics at `/metrics` (API port only; nginx does not proxy it). Off on Render |
 | `LLM_PROVIDER` | `mock` | `mock`, `anthropic`, `openai` or `bedrock` |
 | `LLM_TIMEOUT_SECONDS` | `20` | Per-call bound |
 | `LLM_MAX_RETRIES` | `1` | Retries, only for retryable failures |
@@ -137,6 +139,9 @@ bun run dev
 | `RATE_LIMIT_WRITE_REQUESTS` | `60` | Writes other than insight generation |
 | `RATE_LIMIT_INSIGHT_REQUESTS` | `10` | Insight generations |
 | `TRUSTED_PROXY` | `false` | Honour `X-Forwarded-For` only behind a proxy that sets it |
+| `TRUSTED_PROXY_HOPS` | `0` | With `TRUSTED_PROXY`, how many entries to step left from the end of `X-Forwarded-For`: `0` is the last entry (the address the nearest proxy saw), each extra trusted proxy adds one. Entries further left are never used, and a missing, short or invalid header falls back to the socket address |
+| `RATE_LIMIT_DEBUG` | `false` | Diagnostic: one `rate_limit_debug` log line per write showing how its budget key was chosen, with every address masked (`203.0.x.x#hash`). Turn on briefly to check a proxy chain |
+| `E2E_MODE` | `false` | Test stack only: mounts `POST /api/v1/__e2e__/reset`. Refused when `ENVIRONMENT=production`; never set in `render.yaml` or `docker-compose.prod.yml` |
 
 ### Seeding and resetting data
 
@@ -147,21 +152,23 @@ cd backend
 .venv/Scripts/python.exe -m app.seed --reset          # wipe incidents, notes, insights, recreate them
 .venv/Scripts/python.exe -m app.seed --count 10       # smaller set
 .venv/Scripts/python.exe -m app.seed --seed 7         # different layout
+.venv/Scripts/python.exe -m app.seed --large --reset  # 50,000 incidents for performance work (bulk insert)
 ```
 
 ## Testing
 
 ```bash
 cd backend
-.venv/Scripts/python.exe -m pytest        # 116 tests
+.venv/Scripts/python.exe -m pytest        # 140 tests (add --cov for coverage)
 .venv/Scripts/python.exe -m ruff check .
+.venv/Scripts/python.exe -m mypy          # type-check app/ (config in pyproject.toml)
 
 cd ../frontend
-bun run test                              # 8 tests
+bun run test                              # 8 tests (bun run coverage for coverage)
 bun run typecheck && bun run build
 ```
 
-That is 124 tests in total: 116 backend and 8 frontend. The backend suite is offline by construction — an autouse guard in `tests/conftest.py` blocks every httpx transport and every non-loopback socket connect, and `tests/test_network_guard.py` asserts the guard is really in place, so a test that reached a real provider would fail instead of passing by accident. Everything runs against in-memory SQLite created per test.
+Those are the offline suites: 140 backend and 8 frontend tests. Two more suites run against the Docker stack: HTTP contract tests in `backend/tests_api/` (`pytest -m api`) and a Playwright suite in `e2e/`. [docs/test-plan.md](docs/test-plan.md) covers how to start the stack for them, what each layer tests, test data and flaky-test handling. The backend suite is offline by construction — an autouse guard in `tests/conftest.py` blocks every httpx transport and every non-loopback socket connect, and `tests/test_network_guard.py` asserts the guard is really in place, so a test that reached a real provider would fail instead of passing by accident. Everything runs against in-memory SQLite created per test.
 
 CI (`.github/workflows/ci.yml`) runs ruff and pytest with `LLM_PROVIDER=mock`, then the frontend typecheck, tests and production build. A migrations job upgrades a fresh Postgres service container and runs `alembic check`, so a model change without a migration fails the build; a final job validates `docker-compose.yml` and builds both images.
 

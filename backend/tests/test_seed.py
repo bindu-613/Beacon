@@ -79,3 +79,39 @@ def test_reseed_restores_incidents_deleted_by_hand(db_session: Session) -> None:
     assert (created, skipped) == (1, 5)
     assert _count(db_session, Incident) == 6
     assert removed_title in set(db_session.scalars(select(Incident.title)))
+
+
+def test_large_seed_creates_unique_rows_in_batches(db_session: Session) -> None:
+    from app.seed import seed_large
+
+    # More rows than the scenario catalogue and more than one batch.
+    incidents, notes = seed_large(db_session, count=2_500, rng=random.Random(3))
+
+    assert incidents == 2_500
+    assert _count(db_session, Incident) == 2_500
+    assert _count(db_session, IncidentNote) == notes
+    titles = db_session.scalar(select(func.count(func.distinct(Incident.title))))
+    assert titles == 2_500
+
+
+def test_large_seed_keeps_the_demo_proportions(db_session: Session) -> None:
+    from app.seed import _combinations, seed_large
+
+    # One full cycle of scenarios: the demo seed's maximum distinct set.
+    cycle = len(_combinations())
+    demo, demo_notes, _ = seed_incidents(db_session, count=cycle, reset=True, rng=random.Random(5))
+    large, large_notes = seed_large(db_session, count=cycle, reset=True, rng=random.Random(5))
+    # Same scenarios and note templates, so the same notes per incident.
+    assert demo == large == cycle
+    assert large_notes == demo_notes
+
+
+def test_large_seed_notes_stay_inside_their_incident(db_session: Session) -> None:
+    from app.seed import seed_large
+
+    seed_large(db_session, count=300, rng=random.Random(9))
+    db_session.expire_all()
+    incidents = {i.id: i for i in db_session.scalars(select(Incident))}
+    for note in db_session.scalars(select(IncidentNote)):
+        incident = incidents[note.incident_id]
+        assert incident.started_at <= note.created_at <= incident.updated_at

@@ -16,6 +16,7 @@ concurrency:
 env:
   PYTHON_VERSION: "3.12"
   BUN_VERSION: "1.4.2"
+  NODE_VERSION: "22"
 
 jobs:
   backend:
@@ -41,8 +42,20 @@ jobs:
         run: pip install -e ".[dev]"
       - name: Ruff
         run: ruff check .
-      - name: Pytest
-        run: pytest
+      - name: Mypy
+        run: mypy
+      - name: Pytest with coverage
+        run: pytest --cov --cov-report=term --cov-report=xml
+      - name: Coverage summary
+        if: always()
+        run: |
+          {
+            echo "### Backend coverage (unit suite)"
+            coverage report --format=markdown
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Script tests (flaky checker)
+        working-directory: .
+        run: pytest scripts/tests -p no:cacheprovider
 
   frontend:
     name: Frontend — types, tests, build
@@ -65,8 +78,13 @@ jobs:
         run: bun install --frozen-lockfile
       - name: Typecheck
         run: bun run typecheck
-      - name: Unit tests
-        run: bun run test
+      - name: Unit tests with coverage
+        run: bun run coverage
+      - name: Coverage summary
+        if: always()
+        run: |
+          jq -r '.total | "### Frontend coverage (unit suite)\n\n| Metric | Covered |\n|---|---|\n| Lines | \(.lines.pct)% |\n| Statements | \(.statements.pct)% |\n| Functions | \(.functions.pct)% |\n| Branches | \(.branches.pct)% |\n\nPages are exercised by the Playwright job, which is not counted here."' \
+            coverage/coverage-summary.json >> "$GITHUB_STEP_SUMMARY"
       - name: Build
         run: bun run build
 
@@ -106,6 +124,98 @@ jobs:
         run: alembic upgrade head
       - name: Fail on model/migration drift
         run: alembic check
+      - name: Search is served by the trigram indexes
+        run: pytest -p no:cacheprovider tests/test_migrations.py -k postgres
+
+  api-contract:
+    name: API contract — pytest -m api over HTTP
+    runs-on: ubuntu-latest
+    needs: [backend]
+    env:
+      # The stack and the tests read the same limits, so the 429 tests know
+      # exactly when a budget runs out.
+      RATE_LIMIT_WINDOW_SECONDS: "60"
+      RATE_LIMIT_WRITE_REQUESTS: "60"
+      RATE_LIMIT_INSIGHT_REQUESTS: "10"
+      API_BASE_URL: http://127.0.0.1:8010
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the stack (E2E_MODE, rate limits on)
+        run: docker compose -p beacon-e2e -f docker-compose.yml -f docker-compose.test.yml up -d --build --wait
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: pip
+          cache-dependency-path: backend/pyproject.toml
+      - name: Install
+        working-directory: backend
+        run: pip install -e ".[dev]"
+      - name: Contract tests
+        working-directory: backend
+        run: pytest tests_api -m api -rs --junitxml=api-results.xml
+      - name: Stack logs on failure
+        if: failure()
+        run: docker compose -p beacon-e2e logs --no-color api > api.log
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: api-contract-results
+          path: |
+            backend/api-results.xml
+            api.log
+          retention-days: 14
+      - name: Stop the stack
+        if: always()
+        run: docker compose -p beacon-e2e -f docker-compose.yml -f docker-compose.test.yml down -v
+
+  e2e:
+    name: End-to-end — Playwright against docker compose
+    runs-on: ubuntu-latest
+    needs: [backend, frontend]
+    env:
+      # Every browser request reaches the API through nginx from one address,
+      # so budgets are off here; the API contract job tests them.
+      RATE_LIMIT_WRITE_REQUESTS: "0"
+      RATE_LIMIT_INSIGHT_REQUESTS: "0"
+      E2E_BASE_URL: http://127.0.0.1:8080
+    defaults:
+      run:
+        working-directory: e2e
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the stack (E2E_MODE, rate limits off)
+        working-directory: .
+        run: docker compose -p beacon-e2e -f docker-compose.yml -f docker-compose.test.yml up -d --build --wait
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: e2e/package-lock.json
+      - name: Install
+        run: npm ci
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+      - name: Playwright
+        run: npx playwright test
+      - name: Stack logs on failure
+        if: failure()
+        working-directory: .
+        run: docker compose -p beacon-e2e logs --no-color > e2e/stack.log
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: playwright-report-and-traces
+          path: |
+            e2e/playwright-report/
+            e2e/test-results/
+            e2e/stack.log
+          retention-days: 14
+      - name: Stop the stack
+        if: always()
+        working-directory: .
+        run: docker compose -p beacon-e2e -f docker-compose.yml -f docker-compose.test.yml down -v
 
   docker:
     name: Docker — images build

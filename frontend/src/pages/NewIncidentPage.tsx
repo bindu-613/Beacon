@@ -4,6 +4,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useCreateIncident } from '../api/hooks';
 import { SEVERITIES, STATUSES, type IncidentStatus, type Severity } from '../api/types';
 import { ErrorNote } from '../components/Badges';
+import { toErrorInfo, type ErrorInfo } from '../lib/errors';
 import { label } from '../lib/format';
 
 export default function NewIncidentPage() {
@@ -17,7 +18,7 @@ export default function NewIncidentPage() {
   const [service, setService] = useState('');
   const [reporter, setReporter] = useState('');
   const [assignee, setAssignee] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<ErrorInfo | null>(null);
 
   function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -36,7 +37,7 @@ export default function NewIncidentPage() {
       {
         onSuccess: (incident) => navigate(`/incidents/${incident.id}`),
         onError: (mutationError) => {
-          setError(mutationError instanceof Error ? mutationError.message : 'Could not create incident');
+          setError(toErrorInfo(mutationError, 'Could not create incident'));
         },
       },
     );
@@ -137,7 +138,7 @@ export default function NewIncidentPage() {
 
         {error && (
           <div className="span-2">
-            <ErrorNote message={error} />
+            <ErrorNote {...error} />
           </div>
         )}
 

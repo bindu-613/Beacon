@@ -3,13 +3,14 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import Callable
-from typing import TypeVar
+from collections.abc import Callable, Mapping
+from typing import Any, TypeVar
 
 import httpx
 
 from app.ai.base import LLMError, LLMProvider, LLMResponse
 from app.ai.mock import root_cause_payload, summary_payload
+from app.core import metrics
 from app.core.config import Settings
 
 logger = logging.getLogger("incident_tracker.llm")
@@ -54,7 +55,7 @@ class _HTTPProvider:
     def _endpoint(self) -> str:
         raise NotImplementedError
 
-    def _parse(self, data: dict) -> LLMResponse:
+    def _parse(self, data: dict[str, Any]) -> LLMResponse:
         raise NotImplementedError
 
     def complete(self, *, system: str, prompt: str, max_tokens: int) -> LLMResponse:
@@ -112,7 +113,7 @@ class AnthropicProvider(_HTTPProvider):
             "messages": [{"role": "user", "content": prompt}],
         }
 
-    def _parse(self, data: dict) -> LLMResponse:
+    def _parse(self, data: dict[str, Any]) -> LLMResponse:
         blocks = data.get("content") or []
         text = "".join(
             block.get("text", "")
@@ -151,7 +152,7 @@ class OpenAIProvider(_HTTPProvider):
             ],
         }
 
-    def _parse(self, data: dict) -> LLMResponse:
+    def _parse(self, data: dict[str, Any]) -> LLMResponse:
         choices = data.get("choices") or []
         message = choices[0].get("message") or {}
         usage = data.get("usage") or {}
@@ -173,9 +174,10 @@ class BedrockProvider:
         self._region = region
         self._timeout = timeout
 
-    def _client(self):
+    # boto3 ships no type hints (see the mypy override), so its client is Any.
+    def _client(self) -> Any:
         try:
-            import boto3  # type: ignore[import-not-found]
+            import boto3
         except ImportError as exc:  # pragma: no cover - depends on optional extra
             raise LLMError(
                 "bedrock provider requires boto3: pip install 'incident-tracker-backend[bedrock]'",
@@ -211,8 +213,8 @@ class BedrockProvider:
         )
 
 
-def _botocore_config(timeout: float):
-    from botocore.config import Config  # type: ignore[import-not-found]
+def _botocore_config(timeout: float) -> Any:
+    from botocore.config import Config
 
     return Config(connect_timeout=timeout, read_timeout=timeout, retries={"max_attempts": 1})
 
@@ -276,7 +278,7 @@ def log_llm_call(
     *,
     provider: str,
     model: str,
-    extra: dict[str, object],
+    extra: Mapping[str, object],
     attempts: int,
     latency_ms: float,
     success: bool,
@@ -295,6 +297,20 @@ def log_llm_call(
         "output_tokens": response.output_tokens if response else None,
     }
     payload.update(extra)
+    # The mock does not count tokens; it divides characters by four.
+    tokens_estimated = provider == "mock"
+    payload["tokens_estimated"] = tokens_estimated
+
+    metrics.observe_llm_call(
+        provider=provider,
+        kind=str(extra.get("insight_kind", "unknown")),
+        success=success,
+        attempts=attempts,
+        seconds=latency_ms / 1000,
+        input_tokens=response.input_tokens if response else None,
+        output_tokens=response.output_tokens if response else None,
+        tokens_estimated=tokens_estimated,
+    )
 
     if success:
         logger.info("llm call completed", extra=payload)
@@ -310,7 +326,7 @@ def complete_with_retry(
     prompt: str,
     max_tokens: int,
     settings: Settings,
-    extra: dict[str, object],
+    extra: Mapping[str, object],
     parse: Callable[[LLMResponse], T] | None = None,
 ) -> LLMResponse:
     """Call the provider, retrying once on timeouts/5xx/invalid payloads.

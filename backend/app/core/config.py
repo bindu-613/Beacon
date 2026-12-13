@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from functools import lru_cache
 
-from pydantic import model_validator
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import ArgumentError
@@ -38,6 +38,15 @@ class Settings(BaseSettings):
 
     log_level: str = "INFO"
 
+    #: Expose Prometheus metrics at /metrics and time HTTP requests and database
+    #: queries. Off by default and on Render; turned on for local load tests.
+    metrics_enabled: bool = False
+
+    #: Mounts the test-only reset route used by the Playwright suite. Never set
+    #: in docker-compose.prod.yml or render.yaml; refused when ENVIRONMENT is
+    #: production.
+    e2e_mode: bool = False
+
     # --- Rate limiting ------------------------------------------------------
     # Protects the demo server from one client dominating it. In-memory and
     # per-process: enough for a single API container, not a distributed quota.
@@ -49,6 +58,14 @@ class Settings(BaseSettings):
     rate_limit_write_requests: int = 60
     #: Only honour X-Forwarded-For when the API sits behind a proxy that sets it.
     trusted_proxy: bool = False
+    #: Extra trusted proxies between the client and the proxy nearest the API.
+    #: 0 uses the last X-Forwarded-For entry; each hop steps one entry left.
+    #: The leftmost (client-written) entries are never trusted beyond that.
+    trusted_proxy_hops: int = Field(default=0, ge=0, le=10)
+    #: Diagnostic: log the resolved client key and X-Forwarded-For (masked: a
+    #: coarse prefix and a salted hash, never a full address) for every budgeted
+    #: request. Off by default; turn it on briefly to check a proxy chain.
+    rate_limit_debug: bool = False
 
     # --- AI insights -----------------------------------------------------
     # "mock" works offline; set LLM_PROVIDER=anthropic|openai|bedrock for a real model.

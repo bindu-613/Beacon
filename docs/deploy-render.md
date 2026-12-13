@@ -45,6 +45,9 @@ order:
    - `LLM_PROVIDER=mock`
    - `SEED_ON_START=true`
    - `TRUSTED_PROXY=true`
+   - `TRUSTED_PROXY_HOPS=0` (see [Checking the rate-limit proxy chain](#checking-the-rate-limit-proxy-chain))
+   - `RATE_LIMIT_WRITE_REQUESTS=600` and `RATE_LIMIT_INSIGHT_REQUESTS=120`,
+     deliberately generous until that check is done
 7. Copy the API URL — you need it for the web service.
 
 ## Step 2 — Configure and deploy the web service
@@ -137,3 +140,61 @@ If it persists, check the API's logs for a migration or seed error.
 `sqlite:////tmp/beacon.db` (four slashes) and that you did not change the image's
 user. A path under the app directory will fail because that directory is owned
 by the non-root user only where the Dockerfile chowned it.
+
+## Checking the rate-limit proxy chain
+
+On Render a request travels browser → Render edge → `beacon-web` nginx →
+Render edge → `beacon-api`. Each proxy appends to `X-Forwarded-For`, so the
+browser's address is one of the entries, but which one depends on Render's
+edge. `TRUSTED_PROXY_HOPS` tells the API how many entries to step left from
+the end. If it is wrong, every visitor is budgeted under the same proxy
+address and shares one rate limit.
+
+1. On `beacon-api` → **Environment**, add `RATE_LIMIT_DEBUG` = `true` and save
+   (this redeploys). It is not in `render.yaml` on purpose, so a Blueprint sync
+   never turns it on.
+2. In **Logs**, find the startup line and check the settings:
+   `"event": "rate_limit_config"` with `"trusted_proxy": true`,
+   `"trusted_proxy_hops": 0` and `"debug": true`.
+3. Note each device's public IPv4 address (search "what is my IP" on it) and
+   keep its first two numbers, for example `203.0`. The masked log keeps
+   exactly those two numbers and hides the rest.
+   If a device only shows an IPv6 address, the log keeps its first two
+   groups instead (`2001:db8::/32#...`).
+4. From two different networks (for example a laptop on Wi-Fi and a phone on
+   mobile data), open the demo and add a note on each.
+5. In **Logs**, search for `rate_limit_debug`. There is one line per write:
+
+   ```json
+   {"event": "rate_limit_debug", "bucket": "write", "client_key": "10.204.x.x#5e6f7a8b",
+    "key_source": "forwarded", "trusted_proxy_hops": 0, "xff_entries": 3,
+    "xff_masked": "203.0.x.x#1a2b3c4d, 10.204.x.x#9c0d1e2f, 10.204.x.x#5e6f7a8b",
+    "peer_masked": "10.204.x.x#..."}
+   ```
+
+   Each address is shown as its first two numbers plus a hash. The same
+   address gives the same hash for as long as the API process runs, so compare
+   lines from the same wake-up.
+
+**Correct:** each device's `client_key` starts with that device's own two
+numbers (`203.0.x.x#...` for the laptop above), the two devices' keys differ,
+and `key_source` is `forwarded`.
+
+**Incorrect:** the `client_key` starts with a private range (`10.`, `172.16`
+to `172.31`, `192.168.`) or with numbers that are not either device's, and
+usually both devices show the same key. That is a proxy, and every visitor is
+sharing its budget. In the example line above the hop count is wrong. To fix
+it:
+
+- In `xff_masked`, find the entry that starts with the device's own two
+  numbers. That is the browser.
+- `TRUSTED_PROXY_HOPS` = the number of entries to its right. In the example
+  the browser is first of three, so the value is `2`.
+- Set it in `render.yaml`, redeploy, and repeat steps 4 and 5 until both
+  devices' keys start with their own numbers and differ.
+
+If `key_source` is `peer:short-header` or `peer:invalid-entry`, the hop count
+is larger than the chain, or the chosen entry is not an IP address: lower the
+count. Once the keys differ, delete `RATE_LIMIT_DEBUG`, and put the limits
+back to 60 writes and 10 insights a minute.
+

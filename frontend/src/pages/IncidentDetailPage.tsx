@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useIncident, useUpdateIncident } from '../api/hooks';
 import { SEVERITIES, STATUSES, type IncidentStatus, type Severity } from '../api/types';
 import { ErrorNote, SeverityBadge, StatusBadge } from '../components/Badges';
+import { toErrorInfo, type ErrorInfo } from '../lib/errors';
 import InsightsPanel from '../components/InsightsPanel';
 import NotesPanel from '../components/NotesPanel';
 import { durationLabel, formatDateTime, label } from '../lib/format';
@@ -13,7 +14,7 @@ export default function IncidentDetailPage() {
   const navigate = useNavigate();
   const incidentQuery = useIncident(incidentId);
   const updateIncident = useUpdateIncident(incidentId ?? '');
-  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<ErrorInfo | null>(null);
   const [slowLoad, setSlowLoad] = useState(false);
   useEffect(() => {
     if (!incidentQuery.isLoading) {
@@ -37,13 +38,7 @@ export default function IncidentDetailPage() {
   if (incidentQuery.isError || !incidentQuery.data) {
     return (
       <div className="stack">
-        <ErrorNote
-          message={
-            incidentQuery.error instanceof Error
-              ? incidentQuery.error.message
-              : 'Incident could not be loaded'
-          }
-        />
+        <ErrorNote {...toErrorInfo(incidentQuery.error, 'Incident could not be loaded')} />
         <Link className="button ghost" to="/incidents">
           Back to incidents
         </Link>
@@ -57,7 +52,7 @@ export default function IncidentDetailPage() {
     setSaveError(null);
     updateIncident.mutate(next, {
       onError: (error) => {
-        setSaveError(error instanceof Error ? error.message : 'Update failed');
+        setSaveError(toErrorInfo(error, 'Update failed'));
       },
     });
   }
@@ -74,13 +69,13 @@ export default function IncidentDetailPage() {
       <section className="page-head">
         <div className="stack-tight">
           <div className="badge-row">
-            <SeverityBadge severity={incident.severity} />
-            <StatusBadge status={incident.status} />
+            <SeverityBadge severity={incident.severity} testId="incident-severity" />
+            <StatusBadge status={incident.status} testId="incident-status" />
             <span className="muted">
               {durationLabel(incident.status, incident.started_at, incident.resolved_at)}
             </span>
           </div>
-          <h1>{incident.title}</h1>
+          <h1 data-testid="incident-title">{incident.title}</h1>
           <p className="muted">
             {incident.service ? <span className="mono">{incident.service}</span> : 'No service'} ·{' '}
             reported by {incident.reporter} · started {formatDateTime(incident.started_at)}
@@ -91,6 +86,7 @@ export default function IncidentDetailPage() {
           <label className="field">
             <span>Severity</span>
             <select
+              data-testid="severity-select"
               value={incident.severity}
               disabled={updateIncident.isPending}
               onChange={(event) => patch({ severity: event.target.value as Severity })}
@@ -105,6 +101,7 @@ export default function IncidentDetailPage() {
           <label className="field">
             <span>Status</span>
             <select
+              data-testid="status-select"
               value={incident.status}
               disabled={updateIncident.isPending}
               onChange={(event) => patch({ status: event.target.value as IncidentStatus })}
@@ -119,7 +116,7 @@ export default function IncidentDetailPage() {
         </div>
       </section>
 
-      {saveError && <ErrorNote message={saveError} />}
+      {saveError && <ErrorNote {...saveError} />}
 
       <div className="detail-grid">
         <div className="stack">

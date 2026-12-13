@@ -286,7 +286,12 @@ domain, Caddy gets a free Let's Encrypt certificate automatically.
    }
    ```
 
-3. Add a `caddy` service to `docker-compose.prod.yml` (do not commit your
+3. Set `TRUSTED_PROXY_HOPS=1` in the production `.env`. Caddy is now a
+   second proxy in front of nginx, so the browser's address is one entry
+   further left in `X-Forwarded-For`; with the default `0` every visitor
+   would share Caddy's address and one rate-limit budget.
+
+4. Add a `caddy` service to `docker-compose.prod.yml` (do not commit your
    domain if you would rather not; keep it local to the server):
 
    ```yaml
@@ -307,9 +312,9 @@ domain, Caddy gets a free Let's Encrypt certificate automatically.
    and add `caddy-data:` / `caddy-config:` under `volumes:`, and change the
    `web` service's `ports:` to `expose: ["8080"]` so nginx is no longer public.
 
-4. `docker compose -f docker-compose.prod.yml up -d`, set
+5. `docker compose -f docker-compose.prod.yml up -d`, set
    `CORS_ORIGINS=["https://beacon.example.com"]` in `.env`, and restart.
-5. Check `https://beacon.example.com/health`.
+6. Check `https://beacon.example.com/health`.
 
 Caddy needs ports 80 and 443 reachable from the internet for the certificate
 challenge, and its logs stay on the instance (add the same `logging:` block as
