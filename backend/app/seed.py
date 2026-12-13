@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import random
 from datetime import UTC, datetime, timedelta
+from typing import TypedDict
 
 from sqlalchemy import delete, func, select
 from sqlalchemy.orm import Session
@@ -45,7 +46,15 @@ REGIONS = [
 
 # Application-support scenarios: workflow failures, database timeouts and
 # integration errors, each with the kind of notes a support engineer writes.
-SCENARIOS: list[dict[str, object]] = [
+class Scenario(TypedDict):
+    title: str
+    service: str
+    severity: Severity
+    description: str
+    notes: list[tuple[NoteType, str]]
+
+
+SCENARIOS: list[Scenario] = [
     {
         "title": "Workflow runs stuck in queued state",
         "service": "workflow-engine",
@@ -374,7 +383,7 @@ SCENARIOS: list[dict[str, object]] = [
 ]
 
 
-def _combinations() -> list[tuple[dict[str, object], str]]:
+def _combinations() -> list[tuple[Scenario, str]]:
     """Deterministic (scenario, region) order.
 
     Repeated runs must pick the same set of incidents, otherwise a second seed
@@ -390,13 +399,13 @@ def _combinations() -> list[tuple[dict[str, object], str]]:
     ]
 
 
-def _incident_title(scenario: dict[str, object], region: str) -> str:
+def _incident_title(scenario: Scenario, region: str) -> str:
     """Stable natural key used to keep repeated seed runs from duplicating rows."""
     return f"{scenario['title']} ({region})"
 
 
 def _build_incident(
-    rng: random.Random, scenario: dict[str, object], region: str, now: datetime
+    rng: random.Random, scenario: Scenario, region: str, now: datetime
 ) -> Incident:
     started_at = now - timedelta(minutes=rng.randint(45, 60 * 24 * 90))
     created_at = started_at + timedelta(seconds=rng.randint(15, 240))
@@ -424,10 +433,10 @@ def _build_incident(
 
     return Incident(
         title=_incident_title(scenario, region),
-        description=str(scenario["description"]),
+        description=scenario["description"],
         severity=severity.value,
         status=incident_status.value,
-        service=str(scenario["service"]),
+        service=scenario["service"],
         reporter=rng.choice(REPORTERS),
         assignee=rng.choice(AUTHORS) if rng.random() < 0.85 else None,
         started_at=started_at,
@@ -438,7 +447,7 @@ def _build_incident(
 
 
 def _build_notes(
-    rng: random.Random, scenario: dict[str, object], incident: Incident
+    rng: random.Random, scenario: Scenario, incident: Incident
 ) -> list[IncidentNote]:
     # Notes must sit inside the incident's own window: never before it started and
     # never after its last update (resolved_at == updated_at once it is closed).
@@ -446,7 +455,7 @@ def _build_notes(
     window_start = incident.started_at
     span = max((window_end - window_start).total_seconds(), 900.0)
 
-    templates = list(scenario["notes"])  # type: ignore[arg-type]
+    templates = list(scenario["notes"])
     notes: list[IncidentNote] = []
     for index, (note_type, body) in enumerate(templates):
         offset = span * (index + 1) / (len(templates) + 1)

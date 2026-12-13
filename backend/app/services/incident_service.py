@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Literal
+from typing import Literal, TypedDict
 from uuid import UUID
 
 from sqlalchemy import func, or_, select
@@ -189,7 +189,13 @@ def delete_incident(db: Session, incident: Incident) -> None:
     db.commit()
 
 
-def get_stats(db: Session) -> dict[str, object]:
+class Stats(TypedDict):
+    total: int
+    by_status: dict[str, int]
+    by_severity: dict[str, int]
+
+
+def get_stats(db: Session) -> Stats:
     by_status = {member.value: 0 for member in IncidentStatus}
     for value, count in db.execute(
         select(Incident.status, func.count()).group_by(Incident.status)

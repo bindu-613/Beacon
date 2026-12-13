@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from typing import TypeVar
 
 import httpx
@@ -175,7 +175,7 @@ class BedrockProvider:
 
     def _client(self):
         try:
-            import boto3  # type: ignore[import-not-found]
+            import boto3
         except ImportError as exc:  # pragma: no cover - depends on optional extra
             raise LLMError(
                 "bedrock provider requires boto3: pip install 'incident-tracker-backend[bedrock]'",
@@ -212,7 +212,7 @@ class BedrockProvider:
 
 
 def _botocore_config(timeout: float):
-    from botocore.config import Config  # type: ignore[import-not-found]
+    from botocore.config import Config
 
     return Config(connect_timeout=timeout, read_timeout=timeout, retries={"max_attempts": 1})
 
@@ -276,7 +276,7 @@ def log_llm_call(
     *,
     provider: str,
     model: str,
-    extra: dict[str, object],
+    extra: Mapping[str, object],
     attempts: int,
     latency_ms: float,
     success: bool,
@@ -310,7 +310,7 @@ def complete_with_retry(
     prompt: str,
     max_tokens: int,
     settings: Settings,
-    extra: dict[str, object],
+    extra: Mapping[str, object],
     parse: Callable[[LLMResponse], T] | None = None,
 ) -> LLMResponse:
     """Call the provider, retrying once on timeouts/5xx/invalid payloads.

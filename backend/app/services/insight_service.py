@@ -24,7 +24,7 @@ from app.services.incident_service import get_incident
 
 logger = logging.getLogger("incident_tracker.insights")
 
-_PAYLOAD_MODELS = {
+_PAYLOAD_MODELS: dict[InsightKind, type[SummaryPayload] | type[RootCausePayload]] = {
     InsightKind.summary: SummaryPayload,
     InsightKind.root_cause: RootCausePayload,
 }
@@ -127,7 +127,7 @@ def _incident_notes(db: Session, incident: Incident, settings: Settings) -> tupl
 
 def build_context(
     db: Session, incident: Incident, settings: Settings
-) -> tuple[PromptContext, dict[str, object]]:
+) -> tuple[PromptContext, dict[str, int | bool]]:
     notes, notes_truncated = _incident_notes(db, incident, settings)
     description = incident.description
     if description and len(description) > settings.llm_max_context_chars:
@@ -147,7 +147,10 @@ def build_context(
         notes=notes,
         notes_truncated=notes_truncated,
     )
-    stats = {"notes_used": len(notes), "notes_truncated": notes_truncated}
+    stats: dict[str, int | bool] = {
+        "notes_used": len(notes),
+        "notes_truncated": notes_truncated,
+    }
     return context, stats
 
 
