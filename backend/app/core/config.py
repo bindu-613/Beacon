@@ -58,6 +58,10 @@ class Settings(BaseSettings):
     #: 0 uses the last X-Forwarded-For entry; each hop steps one entry left.
     #: The leftmost (client-written) entries are never trusted beyond that.
     trusted_proxy_hops: int = Field(default=0, ge=0, le=10)
+    #: Diagnostic: log the resolved client key and X-Forwarded-For (masked: a
+    #: coarse prefix and a salted hash, never a full address) for every budgeted
+    #: request. Off by default; turn it on briefly to check a proxy chain.
+    rate_limit_debug: bool = False
 
     # --- AI insights -----------------------------------------------------
     # "mock" works offline; set LLM_PROVIDER=anthropic|openai|bedrock for a real model.

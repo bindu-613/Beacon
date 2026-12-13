@@ -41,6 +41,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         expose_headers=[REQUEST_ID_HEADER],
     )
     app.add_middleware(RateLimitMiddleware, settings=settings)
+    logger.info(
+        "rate limiter configured",
+        extra={
+            "event": "rate_limit_config",
+            "window_seconds": settings.rate_limit_window_seconds,
+            "write_requests": settings.rate_limit_write_requests,
+            "insight_requests": settings.rate_limit_insight_requests,
+            "trusted_proxy": settings.trusted_proxy,
+            "trusted_proxy_hops": settings.trusted_proxy_hops,
+            "debug": settings.rate_limit_debug,
+        },
+    )
     app.add_middleware(RequestContextMiddleware)
 
     register_exception_handlers(app)

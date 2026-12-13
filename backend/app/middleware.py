@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import re
+import secrets
 import time
 import uuid
 
@@ -12,7 +13,13 @@ from starlette.responses import JSONResponse, Response
 from app.core.config import Settings
 from app.core.context import request_id_ctx
 from app.core.errors import error_body
-from app.core.rate_limit import ClientAddress, SlidingWindowLimiter, resolve_client_address
+from app.core.rate_limit import (
+    ClientAddress,
+    SlidingWindowLimiter,
+    mask_address,
+    mask_forwarded_for,
+    resolve_client_address,
+)
 
 logger = logging.getLogger("incident_tracker.http")
 
@@ -84,6 +91,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         self._write_limit = settings.rate_limit_write_requests
         self._trusted_proxy = settings.trusted_proxy
         self._hops = settings.trusted_proxy_hops
+        self._debug = settings.rate_limit_debug
+        # Per-process salt for masked addresses in the debug line; never logged.
+        self._mask_salt = secrets.token_bytes(16)
         self._insight_path = re.compile(
             rf"^{re.escape(settings.api_prefix)}/incidents/[^/]+/insights/?$"
         )
@@ -93,6 +103,8 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
 
     async def dispatch(self, request: Request, call_next: RequestResponseEndpoint) -> Response:
         bucket, limit = self._bucket(request)
+        if self._debug and bucket != "read":
+            self._log_debug(request, bucket, limit)
         if limit <= 0:
             return await call_next(request)
 
@@ -130,6 +142,30 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
         if request.method in self._WRITE_METHODS:
             return "write", self._write_limit
         return "read", 0
+
+    def _log_debug(self, request: Request, bucket: str, limit: int) -> None:
+        """RATE_LIMIT_DEBUG only: how this request's budget key was chosen."""
+        resolved = self._client_address(request)
+        forwarded = request.headers.get("x-forwarded-for")
+        logger.info(
+            "rate limit key resolved",
+            extra={
+                "event": "rate_limit_debug",
+                "bucket": bucket,
+                "limit": limit,
+                "client_key": mask_address(resolved.address, self._mask_salt),
+                "key_source": resolved.source,
+                "trusted_proxy": self._trusted_proxy,
+                "trusted_proxy_hops": self._hops,
+                "xff_entries": len(forwarded.split(",")) if forwarded else 0,
+                "xff_masked": mask_forwarded_for(forwarded, self._mask_salt),
+                "peer_masked": mask_address(
+                    request.client.host if request.client else None, self._mask_salt
+                ),
+                "method": request.method,
+                "path": request.url.path,
+            },
+        )
 
     def _client_address(self, request: Request) -> ClientAddress:
         return resolve_client_address(
